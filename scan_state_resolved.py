@@ -96,6 +96,7 @@ def run():
         dataset_output.mkdir(parents=True, exist_ok=True)
         command = [
             sys.executable,
+            "-u",
             str(analysis_script),
             "--dataset-dir",
             str(dataset_dir),
@@ -107,20 +108,24 @@ def run():
         ]
 
         try:
-            result = subprocess.run(
+            process = subprocess.Popen(
                 command,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                check=False,
+                bufsize=1,
             )
-            log = result.stdout
-            return_code = result.returncode
+            log_lines = []
+            for line in process.stdout:
+                print(line, end="", flush=True)
+                log_lines.append(line)
+            return_code = process.wait()
+            log = "".join(log_lines)
         except OSError as error:
             log = f"{error}\n"
             return_code = 1
+            print(log, end="", flush=True)
 
-        print(log, end="", flush=True)
         (dataset_output / "run.log").write_text(log, encoding="utf-8")
         status = "completed" if return_code == 0 else "failed"
         message = "" if return_code == 0 else f"Python 退出码：{return_code}"

@@ -76,6 +76,7 @@ def make_analyzer(args):
 
 
 def get_counts(analyzer, index, num_bins):
+    print(f"正在读取 selected_idx={index} 的计数数据...", flush=True)
     analyzer.selected_idx = index
     frame = analyzer.fast_preview(
         num_bins=num_bins,
@@ -202,15 +203,20 @@ def run(args):
     output_dir = Path(args.output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    print("正在初始化 TIFF 图像分析器...", flush=True)
     analyzer = make_analyzer(args)
+    print("图像分析器初始化完成，正在保存参考图...", flush=True)
     save_reference_figure(analyzer, output_dir, args.formats)
 
+    print(f"正在计算 selected_idx={args.initial_index} 的初始占据...", flush=True)
     analyzer.selected_idx = args.initial_index
     initial_occupancy, _ = analyzer.get_occupations()
     initial_occupancy = np.asarray(initial_occupancy)
+    print("初始占据计算完成。", flush=True)
 
     f2_counts = get_counts(analyzer, args.state_index, args.num_bins)
     occupancy_counts = get_counts(analyzer, args.occupancy_index, args.num_bins)
+    print("三张照片处理完成，正在生成统计图...", flush=True)
 
     if f2_counts.size != occupancy_counts.size:
         raise ValueError(
