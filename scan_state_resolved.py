@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import csv
+import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import re
 import subprocess
@@ -64,6 +65,15 @@ def write_summary(output_dir, rows):
         "dataset_dir",
         "status",
         "message",
+        "initial_count",
+        "good_count",
+        "lost_count",
+        "f1_like_count",
+        "S_good",
+        "loss_rate",
+        "depump_rate",
+        "S_purity",
+        "S_fisher",
     ]
     summary_path = output_dir / "scan_summary.csv"
     with summary_path.open("w", newline="", encoding="utf-8-sig") as summary_file:
@@ -123,8 +133,20 @@ def run_dataset(
     row = dict(zip(PARAMETER_NAMES, parameter_values))
     row.update(dataset_dir=str(dataset_dir), status=status, message=message)
 
+    if return_code == 0:
+        try:
+            scores = json.loads((dataset_output / "scores.json").read_text(encoding="utf-8"))
+            for key in (
+                "initial_count", "good_count", "lost_count", "f1_like_count",
+                "S_good", "loss_rate", "depump_rate", "S_purity", "S_fisher",
+            ):
+                row[key] = scores.get(key)
+        except (OSError, json.JSONDecodeError) as error:
+            row["status"] = "failed"
+            row["message"] = f"无法读取 scores.json：{error}"
+
     with PRINT_LOCK:
-        print(f"{prefix} 结束：{status}", flush=True)
+        print(f"{prefix} 结束：{row['status']}", flush=True)
     return position, row
 
 

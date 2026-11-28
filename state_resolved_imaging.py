@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import json
 from pathlib import Path
 
 import matplotlib
@@ -141,6 +142,102 @@ def save_scatter(
     save_figure(fig, stem, output_dir, formats)
 
 
+def fit_two_gaussians(samples, max_iterations=200, tolerance=1e-6):
+    samples = np.asarray(samples, dtype=float)
+    samples = samples[np.isfinite(samples)]
+    if samples.size < 10 or np.ptp(samples) == 0:
+        return None
+
+    global_variance = max(float(np.var(samples)), 1e-12)
+    minimum_variance = max(global_variance * 1e-6, 1e-12)
+    means = np.percentile(samples, [25, 75]).astype(float)
+    if np.isclose(means[0], means[1]):
+        separation = max(np.sqrt(global_variance), 0.5)
+        means += [-separation, separation]
+    variances = np.full(2, global_variance)
+    weights = np.full(2, 0.5)
+    previous_likelihood = -np.inf
+    converged = False
+
+    for _ in range(max_iterations):
+        log_probabilities = np.column_stack([
+            np.log(max(weights[k], 1e-12))
+            - 0.5 * np.log(2 * np.pi * variances[k])
+            - 0.5 * (samples - means[k]) ** 2 / variances[k]
+            for k in range(2)
+        ])
+        log_normalizer = np.logaddexp.reduce(log_probabilities, axis=1)
+        responsibilities = np.exp(log_probabilities - log_normalizer[:, None])
+        likelihood = float(np.sum(log_normalizer))
+
+        component_counts = responsibilities.sum(axis=0)
+        if np.any(component_counts < 1e-6):
+            return None
+        weights = component_counts / samples.size
+        means = (responsibilities * samples[:, None]).sum(axis=0) / component_counts
+        variances = (
+            responsibilities * (samples[:, None] - means) ** 2
+        ).sum(axis=0) / component_counts
+        variances = np.maximum(variances, minimum_variance)
+
+        if abs(likelihood - previous_likelihood) < tolerance:
+            converged = True
+            break
+        previous_likelihood = likelihood
+
+    order = np.argsort(means)
+    means = means[order]
+    variances = variances[order]
+    weights = weights[order]
+    fisher = float(abs(means[1] - means[0]) / np.sqrt(variances.sum()))
+    return {
+        "converged": converged,
+        "mean_f1": float(means[0]),
+        "mean_f2": float(means[1]),
+        "sigma_f1": float(np.sqrt(variances[0])),
+        "sigma_f2": float(np.sqrt(variances[1])),
+        "weight_f1": float(weights[0]),
+        "weight_f2": float(weights[1]),
+        "S_fisher": fisher,
+    }
+
+
+def compute_scores(f2_counts, occupancy_counts):
+    f2_counts = np.asarray(f2_counts, dtype=float).reshape(-1)
+    occupancy_counts = np.asarray(occupancy_counts, dtype=float).reshape(-1)
+    if f2_counts.size == 0 or f2_counts.size != occupancy_counts.size:
+        raise ValueError("评分要求 F=2 与最终占据计数为非空且长度相同的数组。")
+
+    occupancy_threshold = -407.0
+    f2_threshold = -414.0
+    lost_mask = occupancy_counts < occupancy_threshold
+    retained_mask = ~lost_mask
+    good_mask = retained_mask & (f2_counts >= f2_threshold)
+    f1_mask = retained_mask & ~good_mask
+
+    initial_count = int(f2_counts.size)
+    good_count = int(np.count_nonzero(good_mask))
+    lost_count = int(np.count_nonzero(lost_mask))
+    f1_count = int(np.count_nonzero(f1_mask))
+    retained_count = good_count + f1_count
+    mixture = fit_two_gaussians(f2_counts[retained_mask])
+
+    return {
+        "occupancy_threshold": occupancy_threshold,
+        "f2_threshold": f2_threshold,
+        "initial_count": initial_count,
+        "good_count": good_count,
+        "lost_count": lost_count,
+        "f1_like_count": f1_count,
+        "S_good": good_count / initial_count,
+        "loss_rate": lost_count / initial_count,
+        "depump_rate": f1_count / initial_count,
+        "S_purity": good_count / retained_count if retained_count else None,
+        "S_fisher": mixture["S_fisher"] if mixture else None,
+        "gaussian_mixture": mixture,
+    }
+
+
 def run(args):
     args.reference_dataset_dir = args.reference_dataset_dir or args.dataset_dir
     args.initial_index = 0
@@ -173,6 +270,19 @@ def run(args):
     fl0 = fl0[np.where(sodd == 1)]
     fl1 = get_counts(analyzer, 2, 100)
     fl1 = fl1[np.where(sodd == 1)]
+
+    scores = compute_scores(fl0, fl1)
+    scores_path = output_dir / "scores.json"
+    scores_path.write_text(
+        json.dumps(scores, ensure_ascii=False, indent=2, allow_nan=False),
+        encoding="utf-8",
+    )
+    print(
+        f"S_good={scores['S_good']:.6f}, "
+        f"S_purity={scores['S_purity']}, S_fisher={scores['S_fisher']}",
+        flush=True,
+    )
+    print(f"评分已保存：{scores_path}", flush=True)
 
     save_histogram(fl0, fl1, "occupied_only_histogram", output_dir, args.formats)
     save_scatter(
