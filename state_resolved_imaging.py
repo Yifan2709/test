@@ -229,9 +229,6 @@ def run(args):
     f2_occupied = f2_flat[occupied_mask]
     occupancy_occupied = occupancy_flat[occupied_mask]
 
-    if not np.any(occupied_mask):
-        raise ValueError("第一张照片中没有任何 sodd == 1 的已占据光阱。")
-
     print(f"全部光阱样本数：{f2_flat.size}")
     print(f"初始已占据样本数：{occupied_mask.sum()}")
 
@@ -244,6 +241,14 @@ def run(args):
         args.cmin, args.cmax, args.num_bins, "all_sites_scatter",
         "All traps", output_dir, args.formats,
     )
+
+    if not np.any(occupied_mask):
+        print(
+            "警告：第一张照片中没有任何 sodd == 1 的已占据光阱；"
+            "已保留全部光阱图，跳过 occupied_only 图。"
+        )
+        return
+
     save_histogram_figure(
         f2_occupied, occupancy_occupied, args.cmin, args.cmax, args.num_bins,
         "occupied_only_histogram", "Initially occupied traps only",
