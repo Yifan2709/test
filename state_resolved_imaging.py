@@ -11,26 +11,15 @@ import numpy as np
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="按照 test.ipynb 运行三张照片的中性原子态分辨成像分析。",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        description="按照 test.ipynb 的计算顺序和绘图样式运行态分辨成像分析。"
     )
-    parser.add_argument("--dataset-dir", required=True, help="TIFF 数据目录")
-    parser.add_argument("--reference-dataset-dir", required=True, help="参考 TIFF 图像目录")
+    parser.add_argument("--dataset-dir", required=True, help="单组 TIFF 数据目录")
+    parser.add_argument("--reference-dataset-dir", help="参考图目录；省略时使用 dataset-dir")
     parser.add_argument("--output-dir", default="output", help="图片输出目录")
     parser.add_argument(
-        "--formats", nargs="+", choices=("png", "jpg"), default=("png", "jpg"),
-        help="需要保存的图片格式",
+        "--formats", nargs="+", choices=("png", "jpg"), default=("png",),
+        help="图片格式",
     )
-    parser.add_argument("--initial-index", type=int, default=0, help="初始占据照片的索引")
-    parser.add_argument("--state-index", type=int, default=1, help="F=2 态成像照片的索引")
-    parser.add_argument("--occupancy-index", type=int, default=2, help="最终占据照片的索引")
-    parser.add_argument("--f2-threshold", type=float, default=-407.0, help="F=2 计数阈值")
-    parser.add_argument("--occupancy-threshold", type=float, default=-412.0, help="全部光阱图的最终占据阈值")
-    parser.add_argument("--occupied-occupancy-threshold", type=float, default=-414.0, help="初始已占据光阱图的最终占据阈值")
-    parser.add_argument("--cmin", type=float, default=-450.0, help="直方图和散点图坐标下限")
-    parser.add_argument("--cmax", type=float, default=-320.0, help="直方图和散点图坐标上限")
-    parser.add_argument("--num-bins", type=int, default=100, help="直方图区间数量")
-    parser.add_argument("--lattice-size", type=int, nargs=2, default=(1, 10), help="阵列尺寸")
     return parser.parse_args()
 
 
@@ -96,157 +85,100 @@ def get_counts(analyzer, index, num_bins):
 def save_figure(fig, stem, output_dir, formats):
     for image_format in formats:
         path = output_dir / f"{stem}.{image_format}"
-        fig.savefig(path, dpi=300, bbox_inches="tight")
+        fig.savefig(path, dpi=100)
         print(f"已保存：{path}", flush=True)
     plt.close(fig)
 
 
-def save_reference_figure(analyzer, output_dir, formats):
-    reference = np.asarray(analyzer.im_ref)
-    xlist = np.asarray(analyzer.xlist).reshape(-1)
-    ylist = np.asarray(analyzer.ylist).reshape(-1)
-    if xlist.size != ylist.size:
-        raise ValueError("参考图中原子位置的 xlist 和 ylist 长度不一致。")
-
-    fig, ax = plt.subplots(figsize=(8, 6))
-    image = ax.imshow(reference)
-    ax.scatter(xlist, ylist, facecolors="none", edgecolors="k", s=35)
-    ax.set_title("Reference image and detected traps")
-    fig.colorbar(image, ax=ax, label="Counts")
-    save_figure(fig, "reference_sites", output_dir, formats)
-
-
-def make_histograms(f2_counts, occupancy_counts, cmin, cmax, num_bins):
-    bins = np.linspace(cmin, cmax, num_bins + 1)
-    f2_hist, _ = np.histogram(f2_counts, bins=bins)
-    occupancy_hist, _ = np.histogram(occupancy_counts, bins=bins)
-    return f2_hist, occupancy_hist, bins
-
-
-def save_histogram_figure(
-    f2_counts, occupancy_counts, cmin, cmax, num_bins,
-    stem, title, output_dir, formats,
-):
-    f2_hist, occupancy_hist, bins = make_histograms(
-        f2_counts, occupancy_counts, cmin, cmax, num_bins
+def save_histogram(fl0, fl1, stem, output_dir, formats):
+    cmax = -320
+    cmin = -450
+    fig = plt.figure(figsize=(6, 2))
+    ax = fig.add_subplot(111)
+    bar0, bins0 = np.histogram(fl0.reshape(-1), bins=np.linspace(cmin, cmax, 100))
+    ax.bar(
+        bins0[:-1], bar0, width=(cmax-cmin)/100,
+        label=r"$|F=2\rangle$", alpha=0.5,
     )
-    width = (cmax - cmin) / num_bins
-
-    fig, ax = plt.subplots(figsize=(7, 3))
-    ax.bar(bins[:-1], f2_hist, width=width, align="edge", alpha=0.5, label=r"$|F=2\rangle$")
-    ax.bar(bins[:-1], occupancy_hist, width=width, align="edge", alpha=0.5)
-    ax.set_xlabel("Counts")
-    ax.set_ylabel("Number of traps")
-    ax.set_title(title)
+    bar1, bins1 = np.histogram(fl1.reshape(-1), bins=np.linspace(cmin, cmax, 100))
+    ax.bar(bins1[:-1], bar1, width=(cmax-cmin)/100, alpha=0.5)
     ax.legend()
     save_figure(fig, stem, output_dir, formats)
 
 
-def save_scatter_figure(
-    f2_counts, occupancy_counts, f2_threshold, occupancy_threshold,
-    cmin, cmax, num_bins, stem, title, output_dir, formats,
+def save_scatter(
+    fl0, fl1, thresx, thresy, title,
+    vertical_ymax, stem, output_dir, formats,
 ):
-    f2_hist, occupancy_hist, bins = make_histograms(
-        f2_counts, occupancy_counts, cmin, cmax, num_bins
-    )
-    width = (cmax - cmin) / num_bins
+    cmax = -320
+    cmin = -450
+    bar0, bins0 = np.histogram(fl0.reshape(-1), bins=np.linspace(cmin, cmax, 100))
+    bar1, bins1 = np.histogram(fl1.reshape(-1), bins=np.linspace(cmin, cmax, 100))
 
-    fig, ax = plt.subplots(figsize=(7, 7))
-    ax.scatter(occupancy_counts, f2_counts, s=14, alpha=0.65)
-    ax.set_xlabel("Image 3: occupancy counts")
-    ax.set_ylabel("Image 2: F=2 counts")
-    ax.set_xlim(cmin, cmax)
-    ax.set_ylim(cmin, cmax)
-    ax.axhline(f2_threshold, color="k", linestyle="--")
-    ax.axvline(occupancy_threshold, color="k", linestyle="--")
-    ax.set_title(title)
-
+    fig, ax = plt.subplots(figsize=(6, 6))
+    if title is not None:
+        fig.suptitle(title, fontsize=14)
+    ax.scatter(x=fl1, y=fl0)
     divider = make_axes_locatable(ax)
-    ax_top = divider.append_axes("top", 1.2, pad=0.1, sharex=ax)
-    ax_top.bar(bins[:-1], occupancy_hist, width=width, align="edge")
-    ax_top.axvline(occupancy_threshold, color="k", linestyle="--")
-    ax_top.set_yscale("log")
-    ax_top.xaxis.set_tick_params(labelbottom=False)
 
-    ax_right = divider.append_axes("right", 1.2, pad=0.1, sharey=ax)
-    ax_right.barh(bins[:-1], f2_hist, height=width, align="edge")
-    ax_right.axhline(f2_threshold, color="k", linestyle="--")
-    ax_right.set_xscale("log")
-    ax_right.yaxis.set_tick_params(labelleft=False)
+    ax.set_xlabel("Image3: occupancy counts")
+    ax.set_ylabel("Image2: F=2 counts")
+    ax.plot([-450, -280], [thresx, thresx], "k--")
+    ax.plot([thresy, thresy], [-450, vertical_ymax], "k--")
+
+    ax_barx = divider.append_axes("top", 1.2, pad=0.1, sharex=ax)
+    ax_barx.xaxis.set_tick_params(labelbottom=False)
+    ax_barx.bar(bins1[:-1], bar1, width=(cmax-cmin)/100)
+    ax_barx.plot([thresy, thresy], [0, 100], "k--")
+    ax_barx.set_yscale("log")
+
+    ax_bary = divider.append_axes("right", 1.2, pad=0.1, sharey=ax)
+    ax_bary.yaxis.set_tick_params(labelleft=False)
+    ax_bary.barh(bins0[:-1], bar0, height=(cmax-cmin)/100)
+    ax_bary.plot([0, 100], [thresx, thresx], "k--")
+    ax_bary.set_xscale("log")
 
     save_figure(fig, stem, output_dir, formats)
 
 
 def run(args):
-    if args.cmax <= args.cmin:
-        raise ValueError("cmax 必须大于 cmin。")
-    if args.num_bins <= 0:
-        raise ValueError("num-bins 必须是正整数。")
-
+    args.reference_dataset_dir = args.reference_dataset_dir or args.dataset_dir
+    args.initial_index = 0
+    args.lattice_size = (1, 10)
     output_dir = Path(args.output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    print("正在初始化 TIFF 图像分析器...", flush=True)
+    print("正在按照 test.ipynb 初始化分析器...", flush=True)
     analyzer = make_analyzer(args)
     plt.close("all")
-    print("图像分析器初始化完成，正在保存参考图...", flush=True)
-    save_reference_figure(analyzer, output_dir, args.formats)
 
-    print(f"正在计算 selected_idx={args.initial_index} 的初始占据...", flush=True)
-    analyzer.selected_idx = args.initial_index
-    initial_occupancy, _ = analyzer.get_occupations()
-    initial_occupancy = np.asarray(initial_occupancy)
-    print("初始占据计算完成。", flush=True)
+    fl0 = get_counts(analyzer, 1, 100)
+    fl0 = fl0.reshape(-1, 20)
+    fl1 = get_counts(analyzer, 2, 100)
+    fl1 = fl1.reshape(-1, 20)
 
-    f2_counts = get_counts(analyzer, args.state_index, args.num_bins)
-    occupancy_counts = get_counts(analyzer, args.occupancy_index, args.num_bins)
-
-    if f2_counts.size != occupancy_counts.size:
-        raise ValueError(
-            f"F=2 与最终占据数据的元素数量不一致：{f2_counts.shape} 和 {occupancy_counts.shape}。"
-        )
-    if initial_occupancy.size != f2_counts.size:
-        raise ValueError(
-            f"初始占据与后续计数数据的元素数量不一致：{initial_occupancy.shape} 和 {f2_counts.shape}。"
-        )
-
-    occupied_mask = (initial_occupancy == 1).reshape(-1)
-    f2_flat = f2_counts.reshape(-1)
-    occupancy_flat = occupancy_counts.reshape(-1)
-    f2_occupied = f2_flat[occupied_mask]
-    occupancy_occupied = occupancy_flat[occupied_mask]
-
-    print(f"全部光阱样本数：{f2_flat.size}")
-    print(f"初始已占据样本数：{occupied_mask.sum()}")
-    print(f"绘图计数范围：[{args.cmin}, {args.cmax}]")
-
-    save_histogram_figure(
-        f2_flat, occupancy_flat, args.cmin, args.cmax, args.num_bins,
-        "all_sites_histogram", "All traps", output_dir, args.formats,
-    )
-    save_scatter_figure(
-        f2_flat, occupancy_flat, args.f2_threshold, args.occupancy_threshold,
-        args.cmin, args.cmax, args.num_bins, "all_sites_scatter",
-        "All traps", output_dir, args.formats,
+    save_histogram(fl0, fl1, "all_sites_histogram", output_dir, args.formats)
+    save_scatter(
+        fl0, fl1, thresx=-412, thresy=-407, title=None,
+        vertical_ymax=-320, stem="all_sites_scatter",
+        output_dir=output_dir, formats=args.formats,
     )
 
-    if not np.any(occupied_mask):
-        print(
-            "警告：第一张照片中没有任何 sodd == 1 的已占据光阱；"
-            "已保留全部光阱图，跳过 occupied_only 图。"
-        )
-        return
+    analyzer.selected_idx = 0
+    sodd, _ = analyzer.get_occupations()
+    print(f"sodd shape: {sodd.shape}", flush=True)
 
-    save_histogram_figure(
-        f2_occupied, occupancy_occupied, args.cmin, args.cmax, args.num_bins,
-        "occupied_only_histogram", "Initially occupied traps only",
-        output_dir, args.formats,
-    )
-    save_scatter_figure(
-        f2_occupied, occupancy_occupied, args.f2_threshold,
-        args.occupied_occupancy_threshold, args.cmin, args.cmax, args.num_bins,
-        "occupied_only_scatter", "Initially occupied traps only",
-        output_dir, args.formats,
+    fl0 = get_counts(analyzer, 1, 100)
+    print(f"filtered fl0 shape: {fl0[np.where(sodd == 1)].shape}", flush=True)
+    fl0 = fl0[np.where(sodd == 1)]
+    fl1 = get_counts(analyzer, 2, 100)
+    fl1 = fl1[np.where(sodd == 1)]
+
+    save_histogram(fl0, fl1, "occupied_only_histogram", output_dir, args.formats)
+    save_scatter(
+        fl0, fl1, thresx=-414, thresy=-407,
+        title="f_repeat_1.6MHz_Bias_2V", vertical_ymax=-300,
+        stem="occupied_only_scatter", output_dir=output_dir, formats=args.formats,
     )
 
 
