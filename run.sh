@@ -1,20 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCAN_ROOT="/path/to/root/data_20261127/abcdefg"
-REFERENCE_DATASET_DIR="/path/to/reference/dataset"
+DATASET_ROOT="/path/to/root/data_20261127/abcdefg"
 OUTPUT_DIR="output"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-printf '扫描根目录：%s\n' "$SCAN_ROOT"
-printf '参考图目录：%s\n' "$REFERENCE_DATASET_DIR"
+printf '数据及参考图目录：%s\n' "$DATASET_ROOT"
 printf '输出目录：%s\n' "$OUTPUT_DIR"
 printf 'Python：%s\n\n' "$PYTHON_BIN"
 
 "$PYTHON_BIN" scan_state_resolved.py \
-    --scan-root "$SCAN_ROOT" \
-    --reference-dataset-dir "$REFERENCE_DATASET_DIR" \
+    --scan-root "$DATASET_ROOT" \
+    --reference-dataset-dir "$DATASET_ROOT" \
     --output-dir "$OUTPUT_DIR"
