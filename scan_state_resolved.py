@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 import argparse
 import csv
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 
@@ -21,6 +23,7 @@ NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
 DIRECTORY_PATTERN = re.compile(
     r"^(?P<parameters>" + r"_".join([NUMBER] * 8) + r")__(?:\d+)?$"
 )
+PRINT_LOCK = threading.Lock()
 
 
 def parse_args():
@@ -37,6 +40,7 @@ def parse_args():
     )
     parser.add_argument("--reference-dataset-dir", required=True, help="共用参考图目录")
     parser.add_argument("--output-dir", default="output", help="批量结果输出目录")
+    parser.add_argument("--workers", type=int, default=8, help="同时运行的独立分析任务数")
     return parser.parse_known_args()
 
 
@@ -69,12 +73,69 @@ def write_summary(output_dir, rows):
     print(f"批量扫描汇总：{summary_path}")
 
 
+def run_dataset(
+    position, total, parameter_values, dataset_dir, output_dir,
+    reference_dataset_dir, analysis_script, forwarded_args,
+):
+    dataset_output = output_dir / dataset_dir.name
+    dataset_output.mkdir(parents=True, exist_ok=True)
+    prefix = f"[{position}/{total}] {dataset_dir.name}"
+    with PRINT_LOCK:
+        print(f"\n{prefix} 开始", flush=True)
+
+    command = [
+        sys.executable,
+        "-u",
+        str(analysis_script),
+        "--dataset-dir",
+        str(dataset_dir),
+        "--reference-dataset-dir",
+        reference_dataset_dir,
+        "--output-dir",
+        str(dataset_output),
+        *forwarded_args,
+    ]
+
+    try:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+        log_lines = []
+        for line in process.stdout:
+            with PRINT_LOCK:
+                print(f"{prefix} | {line}", end="", flush=True)
+            log_lines.append(line)
+        return_code = process.wait()
+        log = "".join(log_lines)
+    except OSError as error:
+        log = f"{error}\n"
+        return_code = 1
+        with PRINT_LOCK:
+            print(f"{prefix} | {log}", end="", flush=True)
+
+    (dataset_output / "run.log").write_text(log, encoding="utf-8")
+    status = "completed" if return_code == 0 else "failed"
+    message = "" if return_code == 0 else f"Python 退出码：{return_code}"
+    row = dict(zip(PARAMETER_NAMES, parameter_values))
+    row.update(dataset_dir=str(dataset_dir), status=status, message=message)
+
+    with PRINT_LOCK:
+        print(f"{prefix} 结束：{status}", flush=True)
+    return position, row
+
+
 def run():
     args, forwarded_args = parse_args()
     scan_root = Path(args.scan_root).expanduser().resolve()
     output_dir = Path(args.output_dir).expanduser().resolve()
     analysis_script = Path(__file__).resolve().with_name("state_resolved_imaging.py")
 
+    if args.workers <= 0:
+        raise SystemExit("workers 必须是正整数。")
     if not scan_root.is_dir():
         raise SystemExit(f"扫描根目录不存在：{scan_root}")
     if not analysis_script.is_file():
@@ -87,59 +148,30 @@ def run():
         )
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    rows = []
-    failed_count = 0
+    print(f"发现 {len(datasets)} 组数据，并行任务数：{args.workers}", flush=True)
+    rows = [None] * len(datasets)
 
-    for index, (parameter_values, dataset_dir) in enumerate(datasets, start=1):
-        print(f"\n[{index}/{len(datasets)}] {dataset_dir.name}", flush=True)
-        dataset_output = output_dir / dataset_dir.name
-        dataset_output.mkdir(parents=True, exist_ok=True)
-        command = [
-            sys.executable,
-            "-u",
-            str(analysis_script),
-            "--dataset-dir",
-            str(dataset_dir),
-            "--reference-dataset-dir",
-            args.reference_dataset_dir,
-            "--output-dir",
-            str(dataset_output),
-            *forwarded_args,
-        ]
-
-        try:
-            process = subprocess.Popen(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
+    with ThreadPoolExecutor(max_workers=args.workers) as executor:
+        futures = [
+            executor.submit(
+                run_dataset,
+                index,
+                len(datasets),
+                parameter_values,
+                dataset_dir,
+                output_dir,
+                args.reference_dataset_dir,
+                analysis_script,
+                forwarded_args,
             )
-            log_lines = []
-            for line in process.stdout:
-                print(line, end="", flush=True)
-                log_lines.append(line)
-            return_code = process.wait()
-            log = "".join(log_lines)
-        except OSError as error:
-            log = f"{error}\n"
-            return_code = 1
-            print(log, end="", flush=True)
-
-        (dataset_output / "run.log").write_text(log, encoding="utf-8")
-        status = "completed" if return_code == 0 else "failed"
-        message = "" if return_code == 0 else f"Python 退出码：{return_code}"
-        failed_count += return_code != 0
-
-        row = dict(zip(PARAMETER_NAMES, parameter_values))
-        row.update(
-            dataset_dir=str(dataset_dir),
-            status=status,
-            message=message,
-        )
-        rows.append(row)
+            for index, (parameter_values, dataset_dir) in enumerate(datasets, start=1)
+        ]
+        for future in as_completed(futures):
+            position, row = future.result()
+            rows[position - 1] = row
 
     write_summary(output_dir, rows)
+    failed_count = sum(row["status"] == "failed" for row in rows)
     print(f"扫描结束：{len(datasets) - failed_count} 组完成，{failed_count} 组失败。")
     return 1 if failed_count else 0
 
