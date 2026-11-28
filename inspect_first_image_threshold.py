@@ -22,7 +22,7 @@ def parse_args():
         help="参考图目录；省略时使用 dataset-dir",
     )
     parser.add_argument("--initial-index", type=int, default=0, help="第一张照片的索引")
-    parser.add_argument("--current-threshold", type=float, default=-404.0, help="当前 defined_threshold")
+    parser.add_argument("--current-threshold", type=float, default=-405.0, help="当前 defined_threshold")
     parser.add_argument("--num-bins", type=int, default=100, help="直方图区间数量")
     parser.add_argument("--lattice-size", type=int, nargs=2, default=(1, 10), help="阵列尺寸")
     parser.add_argument("--output-dir", default="threshold_inspection", help="结果输出目录")
