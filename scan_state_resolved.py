@@ -18,7 +18,9 @@ PARAMETER_NAMES = (
     "vertical_compensation_field",
 )
 NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
-DIRECTORY_PATTERN = re.compile(r"^" + r"_".join([NUMBER] * 8) + r"$")
+DIRECTORY_PATTERN = re.compile(
+    r"^(?P<parameters>" + r"_".join([NUMBER] * 8) + r")__(?:\d+)?$"
+)
 
 
 def parse_args():
@@ -41,9 +43,12 @@ def parse_args():
 def discover_datasets(scan_root):
     datasets = []
     for path in scan_root.iterdir():
-        if not path.is_dir() or not DIRECTORY_PATTERN.fullmatch(path.name):
+        if not path.is_dir():
             continue
-        values = tuple(float(value) for value in path.name.split("_"))
+        match = DIRECTORY_PATTERN.fullmatch(path.name)
+        if match is None:
+            continue
+        values = tuple(float(value) for value in match.group("parameters").split("_"))
         datasets.append((values, path))
     datasets.sort(key=lambda item: item[0])
     return datasets
@@ -78,7 +83,7 @@ def run():
     datasets = discover_datasets(scan_root)
     if not datasets:
         raise SystemExit(
-            f"{scan_root} 下没有符合“8 个数值参数以下划线连接”格式的子目录。"
+            f"{scan_root} 下没有符合“8 个数值参数以下划线连接，并以 __ 或 __n（n 为整数）结尾”格式的子目录。"
         )
 
     output_dir.mkdir(parents=True, exist_ok=True)
