@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+output/
+offline_results/
+analysis_output/
+*.tif
+*.tiff
+*.joblib
+scan_summary.csv
+scores.json
+analysis_config.local.json
+metadata.local.csv
+IMPLEMENTATION_CONTRACT.md
+synthetic_validation/

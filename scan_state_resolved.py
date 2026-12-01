@@ -2,28 +2,19 @@
 import argparse
 import csv
 import json
+import hashlib
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import re
 import subprocess
 import sys
 import threading
 from pathlib import Path
 
+from offline_scan.io import load_config, parameter_values_from_directory
 
-PARAMETER_NAMES = (
-    "frequency",
-    "power",
-    "strobe_frequency",
-    "probe_duty_cycle",
-    "pulse_count",
-    "trap_strength",
-    "horizontal_compensation_field",
-    "vertical_compensation_field",
-)
-NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
-DIRECTORY_PATTERN = re.compile(
-    r"^(?P<parameters>" + r"_".join([NUMBER] * 8) + r")__(?:\d+)?$"
-)
+
+SCAN_CONFIG = load_config(Path(__file__).resolve().with_name("analysis_config.json"))
+PARAMETER_NAMES = tuple(item["name"] for item in SCAN_CONFIG["parameters"])
 PRINT_LOCK = threading.Lock()
 
 
@@ -38,7 +29,7 @@ def parse_args():
         "--scan-root",
         required=True,
         nargs="+",
-        help="一个或两个扫描根目录；相同参数组合由后面的目录覆盖",
+        help="扫描根目录；默认保留所有重复实验，每个采集目录独立输出",
     )
     parser.add_argument(
         "--reference-dataset-dir",
@@ -46,27 +37,52 @@ def parse_args():
     )
     parser.add_argument("--output-dir", default="output", help="批量结果输出目录")
     parser.add_argument("--workers", type=int, default=8, help="同时运行的独立分析任务数")
+    parser.add_argument("--legacy-deduplicate", action="store_true",
+                        help="显式启用旧逻辑：同参数只保留最后一组；诊断规律时不建议使用")
+    parser.add_argument("--batch-id", default="", help="实际实验批次标签（不要填写分析运行时间）")
+    parser.add_argument("--timing-version", default="", help="实际波形/时序版本")
+    parser.add_argument("--calibration-version", default="", help="实验标定版本")
     return parser.parse_known_args()
 
 
-def discover_datasets(scan_roots):
-    selected = {}
+def discover_datasets(scan_roots, deduplicate=False):
+    selected = []
+    seen_paths = set()
     for scan_root in scan_roots:
-        for path in scan_root.iterdir():
+        for path in sorted(scan_root.iterdir()):
             if not path.is_dir():
                 continue
-            match = DIRECTORY_PATTERN.fullmatch(path.name)
-            if match is None:
+            parsed = parameter_values_from_directory(path.name, SCAN_CONFIG)
+            if parsed is None:
                 continue
-            values = tuple(float(value) for value in match.group("parameters").split("_"))
-            selected[values] = (values, path)
-    return [selected[key] for key in sorted(selected)]
+            path = path.resolve()
+            if path in seen_paths:
+                continue
+            seen_paths.add(path)
+            values = tuple(parsed[name] for name in PARAMETER_NAMES)
+            selected.append((values, path))
+    if deduplicate:
+        legacy = {values: (values, path) for values, path in selected}
+        return [legacy[key] for key in sorted(legacy)]
+    return selected
+
+
+def dataset_output_path(output_dir, dataset_dir):
+    root_identity = hashlib.sha256(str(dataset_dir.resolve().parent).encode()).hexdigest()[:16]
+    return output_dir / root_identity / dataset_dir.name
 
 
 def write_summary(output_dir, rows):
     fieldnames = [
         *PARAMETER_NAMES,
         "dataset_dir",
+        "scan_root",
+        "batch_id",
+        "timing_version",
+        "calibration_version",
+        "reference_dataset_dir",
+        "analyzed_at_utc",
+        "scores_path",
         "status",
         "message",
         "initial_count",
@@ -78,6 +94,7 @@ def write_summary(output_dir, rows):
         "depump_rate",
         "S_purity",
         "S_fisher",
+        "gaussian_mixture_converged",
     ]
     summary_path = output_dir / "scan_summary.csv"
     with summary_path.open("w", newline="", encoding="utf-8-sig") as summary_file:
@@ -89,9 +106,9 @@ def write_summary(output_dir, rows):
 
 def run_dataset(
     position, total, parameter_values, dataset_dir, output_dir,
-    reference_dataset_dir, analysis_script, forwarded_args,
+    reference_dataset_dir, analysis_script, forwarded_args, metadata=None,
 ):
-    dataset_output = output_dir / dataset_dir.name
+    dataset_output = dataset_output_path(output_dir, dataset_dir)
     dataset_output.mkdir(parents=True, exist_ok=True)
     prefix = f"[{position}/{total}] {dataset_dir.name}"
     with PRINT_LOCK:
@@ -135,7 +152,14 @@ def run_dataset(
     status = "completed" if return_code == 0 else "failed"
     message = "" if return_code == 0 else f"Python 退出码：{return_code}"
     row = dict(zip(PARAMETER_NAMES, parameter_values))
-    row.update(dataset_dir=str(dataset_dir), status=status, message=message)
+    row.update(dataset_dir=str(dataset_dir), status=status, message=message,
+               scan_root=str(dataset_dir.parent),
+               batch_id=(metadata or {}).get("batch_id", ""),
+               timing_version=(metadata or {}).get("timing_version", ""),
+               calibration_version=(metadata or {}).get("calibration_version", ""),
+               reference_dataset_dir=reference_dataset_dir,
+               analyzed_at_utc=datetime.now(timezone.utc).isoformat(),
+               scores_path=str(dataset_output / "scores.json"))
 
     if return_code == 0:
         try:
@@ -145,9 +169,19 @@ def run_dataset(
                 "S_good", "loss_rate", "depump_rate", "S_purity", "S_fisher",
             ):
                 row[key] = scores.get(key)
+            mixture = scores.get("gaussian_mixture")
+            row["gaussian_mixture_converged"] = mixture.get("converged") if isinstance(mixture, dict) else None
         except (OSError, json.JSONDecodeError) as error:
             row["status"] = "failed"
             row["message"] = f"无法读取 scores.json：{error}"
+
+    provenance = {key: row[key] for key in (
+        *PARAMETER_NAMES, "dataset_dir", "scan_root", "batch_id", "timing_version",
+        "calibration_version", "reference_dataset_dir", "analyzed_at_utc", "scores_path", "status",
+    )}
+    (dataset_output / "provenance.json").write_text(
+        json.dumps(provenance, ensure_ascii=False, indent=2), encoding="utf-8",
+    )
 
     with PRINT_LOCK:
         print(f"{prefix} 结束：{row['status']}", flush=True)
@@ -162,22 +196,21 @@ def run():
 
     if args.workers <= 0:
         raise SystemExit("workers 必须是正整数。")
-    if len(scan_roots) > 2:
-        raise SystemExit("最多支持两个扫描根目录。")
     for scan_root in scan_roots:
         if not scan_root.is_dir():
             raise SystemExit(f"扫描根目录不存在：{scan_root}")
     if not analysis_script.is_file():
         raise SystemExit(f"找不到分析脚本：{analysis_script}")
 
-    datasets = discover_datasets(scan_roots)
+    datasets = discover_datasets(scan_roots, deduplicate=args.legacy_deduplicate)
     if not datasets:
         raise SystemExit(
             "扫描根目录下没有符合“8 个数值参数以下划线连接，并以 __ 或 __n（n 为整数）结尾”格式的子目录。"
         )
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    print(f"发现 {len(datasets)} 组去重数据，并行任务数：{args.workers}", flush=True)
+    mode = "旧去重模式" if args.legacy_deduplicate else "保留重复实验"
+    print(f"发现 {len(datasets)} 组数据（{mode}），并行任务数：{args.workers}", flush=True)
     rows = [None] * len(datasets)
 
     with ThreadPoolExecutor(max_workers=args.workers) as executor:
@@ -192,6 +225,8 @@ def run():
                 args.reference_dataset_dir or str(dataset_dir.parent),
                 analysis_script,
                 forwarded_args,
+                {"batch_id": args.batch_id, "timing_version": args.timing_version,
+                 "calibration_version": args.calibration_version},
             )
             for index, (parameter_values, dataset_dir) in enumerate(datasets, start=1)
         ]
@@ -207,3 +242,4 @@ def run():
 
 if __name__ == "__main__":
     raise SystemExit(run())
+

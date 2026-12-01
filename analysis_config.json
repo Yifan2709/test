@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "parameters": [
+    {"name": "frequency", "label": "探测频率控制量", "unit": "未标定控制单位"},
+    {"name": "power", "label": "探测功率控制量", "unit": "未标定控制单位"},
+    {"name": "strobe_frequency", "label": "频闪频率", "unit": "请按实验记录填写"},
+    {"name": "probe_duty_cycle", "label": "探测光占空比", "unit": "请注明比例或百分数及半高宽定义"},
+    {"name": "pulse_count", "label": "脉冲数", "unit": "次"},
+    {"name": "trap_strength", "label": "光阱强度控制量", "unit": "未标定控制单位"},
+    {"name": "horizontal_compensation_field", "label": "水平补偿场控制量", "unit": "未标定控制单位"},
+    {"name": "vertical_compensation_field", "label": "垂直补偿场控制量", "unit": "未标定控制单位"}
+  ],
+  "targets": [
+    {"name": "S_total", "label": "最终占据比例", "range": [0, 1], "denominator": "initial_count"},
+    {"name": "S_good", "label": "第二张亮且第三张有原子的比例", "range": [0, 1], "denominator": "initial_count"},
+    {"name": "S_purity", "label": "幸存者中第二张判亮的比例", "range": [0, 1], "denominator": "retained_count"},
+    {"name": "S_fisher", "label": "两高斯拟合分离度（非保真度）", "range": [0, null], "denominator": null}
+  ],
+  "seed": 2709,
+  "validation": {"folds": 5, "min_samples": 30, "min_groups": 3},
+  "ridge_alphas": [0.01, 0.1, 1, 10, 100, 1000],
+  "forest": {"n_estimators": 160, "min_samples_leaf": 8, "max_features": 1.0, "n_jobs": 1},
+  "importance_repeats": 6,
+  "effects": {
+    "bins": 6,
+    "bootstrap_repeats": 80,
+    "min_bin_count": 8,
+    "match_tolerance": 0.2,
+    "min_target_difference": 0.3,
+    "min_pairs": 3,
+    "bootstrap_quantiles": [0.05, 0.95],
+    "support_quantile": 0.9,
+    "max_correlated": 0.9
+  },
+  "interactions": {"top_pairs": 4, "bins": 5, "min_cell_count": 6},
+  "suggestions": {"count": 5, "min_prediction_skill": 0.1},
+  "metadata": {"batch_columns": ["batch_id", "timing_version", "calibration_version"]},
+  "io": {"rate_tolerance": 0.000001, "count_tolerance": 0.000001},
+  "plots": {"dpi": 140}
+}

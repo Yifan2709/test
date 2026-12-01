@@ -1,0 +1,7 @@
+# Prepare these dependencies using the laboratory's approved offline workflow.
+# This project never installs them automatically or connects to a package index.
+numpy>=1.23
+scipy>=1.9
+matplotlib>=3.6
+scikit-learn>=1.2
+joblib>=1.2
