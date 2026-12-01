@@ -43,8 +43,6 @@ def load_config(path):
             names.append(entry["name"])
         if len(set(names)) != len(names):
             raise ValueError(f"配置 {section} 的 name 不得重复。")
-    if len(config["parameters"]) != 8:
-        raise ValueError("配置 parameters 必须定义完整的 8 个实验参数。")
     for target in config["targets"]:
         bounds = target.get("range")
         if not isinstance(bounds, list) or len(bounds) != 2 or any(

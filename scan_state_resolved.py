@@ -21,7 +21,7 @@ PRINT_LOCK = threading.Lock()
 def parse_args():
     parser = argparse.ArgumentParser(
         description=(
-            "扫描由八个数值参数组成的子目录，并批量运行态分辨成像分析。"
+            "扫描由配置文件中定义的数值参数组成的子目录，并批量运行态分辨成像分析。"
             "其他参数会原样传给 state_resolved_imaging.py。"
         )
     )
@@ -36,6 +36,8 @@ def parse_args():
         help="共用参考图目录；省略时使用每个最终选中的数据目录",
     )
     parser.add_argument("--output-dir", default="output", help="批量结果输出目录")
+    parser.add_argument("--scan-config", default=str(Path(__file__).resolve().with_name("analysis_config.json")),
+                        help="扫描参数配置文件；六参数扫描可使用 analysis_config_6.json")
     parser.add_argument("--workers", type=int, default=8, help="同时运行的独立分析任务数")
     parser.add_argument("--max-datasets", type=int,
                         help="只扫描发现的前 N 组数据，用于小规模流程验证")
@@ -47,21 +49,22 @@ def parse_args():
     return parser.parse_known_args()
 
 
-def discover_datasets(scan_roots, deduplicate=False, max_datasets=None):
+def discover_datasets(scan_roots, deduplicate=False, max_datasets=None, config=None):
+    config = config or SCAN_CONFIG
     selected = []
     seen_paths = set()
     for scan_root in scan_roots:
         for path in sorted(scan_root.iterdir()):
             if not path.is_dir():
                 continue
-            parsed = parameter_values_from_directory(path.name, SCAN_CONFIG)
+            parsed = parameter_values_from_directory(path.name, config)
             if parsed is None:
                 continue
             path = path.resolve()
             if path in seen_paths:
                 continue
             seen_paths.add(path)
-            values = tuple(parsed[name] for name in PARAMETER_NAMES)
+            values = tuple(parsed[item["name"]] for item in config["parameters"])
             selected.append((values, path))
     if deduplicate:
         legacy = {values: (values, path) for values, path in selected}
@@ -76,9 +79,10 @@ def dataset_output_path(output_dir, dataset_dir):
     return output_dir / root_identity / dataset_dir.name
 
 
-def write_summary(output_dir, rows):
+def write_summary(output_dir, rows, parameter_names=None):
+    parameter_names = parameter_names or PARAMETER_NAMES
     fieldnames = [
-        *PARAMETER_NAMES,
+        *parameter_names,
         "dataset_dir",
         "scan_root",
         "batch_id",
@@ -111,7 +115,9 @@ def write_summary(output_dir, rows):
 def run_dataset(
     position, total, parameter_values, dataset_dir, output_dir,
     reference_dataset_dir, analysis_script, forwarded_args, metadata=None,
+    parameter_names=None,
 ):
+    parameter_names = parameter_names or PARAMETER_NAMES
     dataset_output = dataset_output_path(output_dir, dataset_dir)
     dataset_output.mkdir(parents=True, exist_ok=True)
     prefix = f"[{position}/{total}] {dataset_dir.name}"
@@ -155,7 +161,7 @@ def run_dataset(
     (dataset_output / "run.log").write_text(log, encoding="utf-8")
     status = "completed" if return_code == 0 else "failed"
     message = "" if return_code == 0 else f"Python 退出码：{return_code}"
-    row = dict(zip(PARAMETER_NAMES, parameter_values))
+    row = dict(zip(parameter_names, parameter_values))
     row.update(dataset_dir=str(dataset_dir), status=status, message=message,
                scan_root=str(dataset_dir.parent),
                batch_id=(metadata or {}).get("batch_id", ""),
@@ -180,7 +186,7 @@ def run_dataset(
             row["message"] = f"无法读取 scores.json：{error}"
 
     provenance = {key: row[key] for key in (
-        *PARAMETER_NAMES, "dataset_dir", "scan_root", "batch_id", "timing_version",
+        *parameter_names, "dataset_dir", "scan_root", "batch_id", "timing_version",
         "calibration_version", "reference_dataset_dir", "analyzed_at_utc", "scores_path", "status",
     )}
     (dataset_output / "provenance.json").write_text(
@@ -197,6 +203,8 @@ def run():
     scan_roots = [Path(path).expanduser().resolve() for path in args.scan_root]
     output_dir = Path(args.output_dir).expanduser().resolve()
     analysis_script = Path(__file__).resolve().with_name("state_resolved_imaging.py")
+    scan_config = load_config(Path(args.scan_config).expanduser().resolve())
+    parameter_names = tuple(item["name"] for item in scan_config["parameters"])
 
     if args.workers <= 0:
         raise SystemExit("workers 必须是正整数。")
@@ -212,10 +220,11 @@ def run():
         scan_roots,
         deduplicate=args.legacy_deduplicate,
         max_datasets=args.max_datasets,
+        config=scan_config,
     )
     if not datasets:
         raise SystemExit(
-            "扫描根目录下没有符合“8 个数值参数以下划线连接，并以 __ 或 __n（n 为整数）结尾”格式的子目录。"
+            f"扫描根目录下没有符合“{len(parameter_names)} 个数值参数以下划线连接，并以 __ 或 __n（n 为整数）结尾”格式的子目录。"
         )
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -238,6 +247,7 @@ def run():
                 forwarded_args,
                 {"batch_id": args.batch_id, "timing_version": args.timing_version,
                  "calibration_version": args.calibration_version},
+                parameter_names,
             )
             for index, (parameter_values, dataset_dir) in enumerate(datasets, start=1)
         ]
@@ -245,7 +255,7 @@ def run():
             position, row = future.result()
             rows[position - 1] = row
 
-    write_summary(output_dir, rows)
+    write_summary(output_dir, rows, parameter_names)
     failed_count = sum(row["status"] == "failed" for row in rows)
     print(f"扫描结束：{len(datasets) - failed_count} 组完成，{failed_count} 组失败。")
     return 1 if failed_count else 0

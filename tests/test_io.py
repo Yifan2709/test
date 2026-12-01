@@ -206,6 +206,17 @@ class InputTests(unittest.TestCase):
         limited = discover_datasets([self.root], max_datasets=2)
         self.assertEqual(limited, found[:2])
 
+    def test_scanner_accepts_independent_six_parameter_config(self):
+        six_config = load_config(ROOT / "analysis_config_6.json")
+        (self.root / "1_2_3_4_5_6__0").mkdir()
+        (self.root / "1_2_3_4_5_6_7_8__0").mkdir()
+        found = discover_datasets([self.root], config=six_config)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0][0], (1, 2, 3, 4, 5, 6))
+        default_found = discover_datasets([self.root])
+        self.assertEqual(len(default_found), 1)
+        self.assertEqual(default_found[0][0], (1, 2, 3, 4, 5, 6, 7, 8))
+
     def test_json_writer_exports_nonfinite_as_null(self):
         path = self.root / "x.json"
         write_json(path, {"value": float("nan")})
