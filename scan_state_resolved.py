@@ -33,10 +33,12 @@ def parse_args():
     )
     parser.add_argument(
         "--reference-dataset-dir",
-        help="共用参考图目录；省略时使用每个最终选中数据目录的父目录",
+        help="共用参考图目录；省略时使用每个最终选中的数据目录",
     )
     parser.add_argument("--output-dir", default="output", help="批量结果输出目录")
     parser.add_argument("--workers", type=int, default=8, help="同时运行的独立分析任务数")
+    parser.add_argument("--max-datasets", type=int,
+                        help="只扫描发现的前 N 组数据，用于小规模流程验证")
     parser.add_argument("--legacy-deduplicate", action="store_true",
                         help="显式启用旧逻辑：同参数只保留最后一组；诊断规律时不建议使用")
     parser.add_argument("--batch-id", default="", help="实际实验批次标签（不要填写分析运行时间）")
@@ -45,7 +47,7 @@ def parse_args():
     return parser.parse_known_args()
 
 
-def discover_datasets(scan_roots, deduplicate=False):
+def discover_datasets(scan_roots, deduplicate=False, max_datasets=None):
     selected = []
     seen_paths = set()
     for scan_root in scan_roots:
@@ -63,7 +65,9 @@ def discover_datasets(scan_roots, deduplicate=False):
             selected.append((values, path))
     if deduplicate:
         legacy = {values: (values, path) for values, path in selected}
-        return [legacy[key] for key in sorted(legacy)]
+        selected = [legacy[key] for key in sorted(legacy)]
+    if max_datasets is not None:
+        selected = selected[:max_datasets]
     return selected
 
 
@@ -196,13 +200,19 @@ def run():
 
     if args.workers <= 0:
         raise SystemExit("workers 必须是正整数。")
+    if args.max_datasets is not None and args.max_datasets <= 0:
+        raise SystemExit("max-datasets 必须是正整数。")
     for scan_root in scan_roots:
         if not scan_root.is_dir():
             raise SystemExit(f"扫描根目录不存在：{scan_root}")
     if not analysis_script.is_file():
         raise SystemExit(f"找不到分析脚本：{analysis_script}")
 
-    datasets = discover_datasets(scan_roots, deduplicate=args.legacy_deduplicate)
+    datasets = discover_datasets(
+        scan_roots,
+        deduplicate=args.legacy_deduplicate,
+        max_datasets=args.max_datasets,
+    )
     if not datasets:
         raise SystemExit(
             "扫描根目录下没有符合“8 个数值参数以下划线连接，并以 __ 或 __n（n 为整数）结尾”格式的子目录。"
@@ -210,7 +220,8 @@ def run():
 
     output_dir.mkdir(parents=True, exist_ok=True)
     mode = "旧去重模式" if args.legacy_deduplicate else "保留重复实验"
-    print(f"发现 {len(datasets)} 组数据（{mode}），并行任务数：{args.workers}", flush=True)
+    limit = f"，最多 {args.max_datasets} 组" if args.max_datasets is not None else ""
+    print(f"本次扫描 {len(datasets)} 组数据（{mode}{limit}），并行任务数：{args.workers}", flush=True)
     rows = [None] * len(datasets)
 
     with ThreadPoolExecutor(max_workers=args.workers) as executor:
@@ -222,7 +233,7 @@ def run():
                 parameter_values,
                 dataset_dir,
                 output_dir,
-                args.reference_dataset_dir or str(dataset_dir.parent),
+                args.reference_dataset_dir or str(dataset_dir),
                 analysis_script,
                 forwarded_args,
                 {"batch_id": args.batch_id, "timing_version": args.timing_version,

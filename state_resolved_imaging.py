@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import json
+import os
 from pathlib import Path
 
 import matplotlib
@@ -10,28 +12,28 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 import numpy as np
 
 
+CACHE_VERSION = 1
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="按照 test.ipynb 的计算顺序和绘图样式运行态分辨成像分析。"
+        description="将 TIFF 计数缓存与态分辨成像分析分离，保持 test.ipynb 的绘图样式。"
     )
     parser.add_argument("--dataset-dir", required=True, help="单组 TIFF 数据目录")
     parser.add_argument("--reference-dataset-dir", help="参考图目录；省略时使用 dataset-dir")
-    parser.add_argument("--output-dir", default="output", help="图片输出目录")
+    parser.add_argument("--output-dir", default="output", help="缓存、评分和图片输出目录")
     parser.add_argument(
         "--formats", nargs="+", choices=("png", "jpg"), default=("png",),
         help="图片格式",
     )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cache-only", action="store_true", help="只处理 TIFF 并写入缓存")
+    mode.add_argument("--analysis-only", action="store_true", help="只读取缓存，不导入 ryd_tools")
+    parser.add_argument("--refresh-cache", action="store_true", help="忽略已有缓存并重新处理 TIFF")
     return parser.parse_args()
 
 
-def make_analyzer(args):
-    try:
-        from ryd_tools import preprocessor_nn_single
-    except ImportError as error:
-        raise RuntimeError(
-            "无法导入 ryd_tools。请使用服务器上原来能够运行 test.ipynb 的 Python 环境。"
-        ) from error
-
+def make_conv_core():
     conv_core = np.array([
         [-0.47, -0.50, -0.36, -0.43, -0.49, -0.49, -0.41],
         [-0.33, -0.51, 0.20, 0.53, -0.17, -0.42, -0.29],
@@ -41,12 +43,34 @@ def make_analyzer(args):
         [-0.37, -0.44, -0.46, -0.35, -0.24, -0.44, -0.51],
         [-0.45, -0.47, -0.50, -0.44, -0.44, -0.44, -0.47],
     ], dtype=np.float32)
-    conv_core /= np.sum(np.abs(conv_core))
+    return conv_core / np.sum(np.abs(conv_core))
+
+
+def cache_metadata(args):
+    conv_core = make_conv_core()
+    return {
+        "cache_version": CACHE_VERSION,
+        "dataset_dir": str(Path(args.dataset_dir).expanduser().resolve()),
+        "reference_dataset_dir": str(Path(args.reference_dataset_dir).expanduser().resolve()),
+        "conv_core_sha256": hashlib.sha256(conv_core.tobytes()).hexdigest(),
+        "defined_threshold": -405,
+        "lattice_size": list(args.lattice_size),
+        "selected_indices": [0, 1, 2],
+    }
+
+
+def make_analyzer(args):
+    try:
+        from ryd_tools import preprocessor_nn_single
+    except ImportError as error:
+        raise RuntimeError(
+            "无法导入 ryd_tools。缓存阶段必须使用能够运行 test.ipynb 的 Python 环境。"
+        ) from error
 
     params = dict(
         dataset_dir=args.dataset_dir,
         reference_dataset_dir=args.reference_dataset_dir,
-        conv_core=conv_core,
+        conv_core=make_conv_core(),
         filetype=".tiff",
         lattice_size=list(args.lattice_size),
         find_peaks_args_x=dict(distance=1, width=1, height=1),
@@ -81,6 +105,62 @@ def get_counts(analyzer, index, num_bins):
     if counts.size == 0:
         raise ValueError(f"索引 {index} 的照片没有返回任何计数数据。")
     return counts
+
+
+def compute_cache(args, cache_path):
+    print("正在按照 test.ipynb 初始化分析器...", flush=True)
+    analyzer = make_analyzer(args)
+    plt.close("all")
+
+    fl0 = get_counts(analyzer, 1, 100)
+    fl1 = get_counts(analyzer, 2, 100)
+    analyzer.selected_idx = 0
+    sodd, _ = analyzer.get_occupations()
+
+    metadata = json.dumps(cache_metadata(args), ensure_ascii=False)
+    temporary_path = cache_path.with_name(
+        f".{cache_path.stem}.{os.getpid()}.temporary.npz"
+    )
+    try:
+        np.savez_compressed(
+            temporary_path,
+            fl0=np.asarray(fl0),
+            fl1=np.asarray(fl1),
+            sodd=np.asarray(sodd),
+            metadata=np.asarray(metadata),
+        )
+        os.replace(temporary_path, cache_path)
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
+    print(f"TIFF 计数缓存已保存：{cache_path}", flush=True)
+
+
+def read_cache(cache_path, expected_metadata):
+    with np.load(cache_path, allow_pickle=False) as cached:
+        arrays = {key: cached[key].copy() for key in ("fl0", "fl1", "sodd")}
+        metadata = json.loads(str(cached["metadata"].item()))
+    if metadata != expected_metadata:
+        raise ValueError("缓存配置与当前计算配置不一致。")
+    return arrays
+
+
+def load_or_compute_cache(args, cache_path):
+    expected_metadata = cache_metadata(args)
+    if cache_path.is_file() and not args.refresh_cache:
+        try:
+            arrays = read_cache(cache_path, expected_metadata)
+            print(f"已读取缓存，跳过 TIFF 处理：{cache_path}", flush=True)
+            return arrays
+        except (ValueError, OSError, KeyError, json.JSONDecodeError) as error:
+            print(f"缓存不可用，将重新处理 TIFF：{error}", flush=True)
+
+    if args.analysis_only:
+        raise FileNotFoundError(
+            f"没有可用缓存：{cache_path}。请先运行 --cache-only，或去掉 --analysis-only。"
+        )
+    compute_cache(args, cache_path)
+    return read_cache(cache_path, expected_metadata)
 
 
 def save_figure(fig, stem, output_dir, formats):
@@ -238,38 +318,23 @@ def compute_scores(f2_counts, occupancy_counts):
     }
 
 
-def run(args):
-    args.reference_dataset_dir = args.reference_dataset_dir or args.dataset_dir
-    args.initial_index = 0
-    args.lattice_size = (1, 10)
-    output_dir = Path(args.output_dir).expanduser().resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
+def analyze_cache(arrays, output_dir, formats):
+    fl0 = arrays["fl0"].reshape(-1, 20)
+    fl1 = arrays["fl1"].reshape(-1, 20)
 
-    print("正在按照 test.ipynb 初始化分析器...", flush=True)
-    analyzer = make_analyzer(args)
-    plt.close("all")
-
-    fl0 = get_counts(analyzer, 1, 100)
-    fl0 = fl0.reshape(-1, 20)
-    fl1 = get_counts(analyzer, 2, 100)
-    fl1 = fl1.reshape(-1, 20)
-
-    save_histogram(fl0, fl1, "all_sites_histogram", output_dir, args.formats)
+    save_histogram(fl0, fl1, "all_sites_histogram", output_dir, formats)
     save_scatter(
         fl0, fl1, thresx=-412, thresy=-407, title=None,
         vertical_ymax=-320, stem="all_sites_scatter",
-        output_dir=output_dir, formats=args.formats,
+        output_dir=output_dir, formats=formats,
     )
 
-    analyzer.selected_idx = 0
-    sodd, _ = analyzer.get_occupations()
+    sodd = arrays["sodd"]
     print(f"sodd shape: {sodd.shape}", flush=True)
-
-    fl0 = get_counts(analyzer, 1, 100)
+    fl0 = arrays["fl0"]
     print(f"filtered fl0 shape: {fl0[np.where(sodd == 1)].shape}", flush=True)
     fl0 = fl0[np.where(sodd == 1)]
-    fl1 = get_counts(analyzer, 2, 100)
-    fl1 = fl1[np.where(sodd == 1)]
+    fl1 = arrays["fl1"][np.where(sodd == 1)]
 
     scores = compute_scores(fl0, fl1)
     scores_path = output_dir / "scores.json"
@@ -284,12 +349,27 @@ def run(args):
     )
     print(f"评分已保存：{scores_path}", flush=True)
 
-    save_histogram(fl0, fl1, "occupied_only_histogram", output_dir, args.formats)
+    save_histogram(fl0, fl1, "occupied_only_histogram", output_dir, formats)
     save_scatter(
         fl0, fl1, thresx=-414, thresy=-407,
         title="f_repeat_1.6MHz_Bias_2V", vertical_ymax=-300,
-        stem="occupied_only_scatter", output_dir=output_dir, formats=args.formats,
+        stem="occupied_only_scatter", output_dir=output_dir, formats=formats,
     )
+
+
+def run(args):
+    args.reference_dataset_dir = args.reference_dataset_dir or args.dataset_dir
+    args.initial_index = 0
+    args.lattice_size = (1, 10)
+    output_dir = Path(args.output_dir).expanduser().resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = output_dir / "analysis_data.npz"
+
+    arrays = load_or_compute_cache(args, cache_path)
+    if args.cache_only:
+        print("缓存阶段完成，不生成图片和评分。", flush=True)
+        return
+    analyze_cache(arrays, output_dir, args.formats)
 
 
 if __name__ == "__main__":

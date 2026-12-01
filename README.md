@@ -20,6 +20,8 @@ bash run_analysis.sh \
 
 完成后本地打开 `new_analysis_result/report.html`。图已内嵌，可直接离线查看；详细数表与独立 PNG 在同一结果目录。输出目录必须为空，避免覆盖旧结果。不指定 `--output-dir` 时自动建立 `offline_results/时间戳`。
 
+小规模 TIFF 扫描验证：先在 `run.sh` 顶部填写真实数据根目录和 Python 路径，再运行 `bash run_small_scan.sh`。它只取发现的前 2 组数据，使用 2 个并行任务，结果写入独立的 `output_smoke_test`，不影响正式 `output`。可通过 `SMALL_SCAN_COUNT=3 bash run_small_scan.sh` 临时改为 3 组。首次处理后在每组结果目录保存 `analysis_data.npz`，相同配置的后续运行自动读取缓存；`bash run_small_scan.sh --analysis-only` 可强制只读缓存。完整扫描仍使用 `bash run.sh`，不带数量限制时行为不变。每组数据的参考图目录默认与数据目录相同。
+
 多个批次可以一起输入：
 
 ```bash

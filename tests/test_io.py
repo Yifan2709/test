@@ -199,6 +199,13 @@ class InputTests(unittest.TestCase):
         self.assertEqual(len(set(outputs)), 3)
         self.assertEqual(len(discover_datasets([a, b], deduplicate=True)), 1)
 
+    def test_scanner_limits_small_scan_without_changing_order(self):
+        for index in range(4):
+            (self.root / f"1_2_3_4_5_6_7_8__{index}").mkdir()
+        found = discover_datasets([self.root])
+        limited = discover_datasets([self.root], max_datasets=2)
+        self.assertEqual(limited, found[:2])
+
     def test_json_writer_exports_nonfinite_as_null(self):
         path = self.root / "x.json"
         write_json(path, {"value": float("nan")})
