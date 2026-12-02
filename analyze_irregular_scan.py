@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sys
 
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 DEPENDENCIES = {'numpy':'numpy', 'scipy':'scipy', 'matplotlib':'matplotlib'}
 MODEL_DEPENDENCIES = {'sklearn':'scikit-learn', 'joblib':'joblib'}
 
@@ -28,20 +28,22 @@ def check_dependencies(include_models=False):
 
 
 def parse_args():
-    parser=argparse.ArgumentParser(description='离线描述实验扫描分布；默认不训练模型，仅输出聚合统计和简短文字。')
+    parser=argparse.ArgumentParser(description='离线分析实验扫描，自动生成简短中文结论；可用 --descriptive-only 关闭模型。')
     parser.add_argument('--summary',nargs='+',default=[],help='一个或多个 scan_summary.csv')
     parser.add_argument('--results-root',nargs='+',default=[],help='递归读取 scores.json 的本地结果目录')
     parser.add_argument('--metadata',nargs='+',default=[],help='可选的本地实验批次/时序元数据 CSV')
     parser.add_argument('--config',default=str(Path(__file__).with_name('analysis_config.json')))
     parser.add_argument('--output-dir',help='全新结果目录；默认 offline_results/当前时间')
-    parser.add_argument('--enable-models',action='store_true',help='可选：启用旧版预测模型、参数重要性和模型响应分析')
+    parser.add_argument('--enable-models',action='store_true',help='兼容旧命令；完整模型分析默认启用')
+    parser.add_argument('--descriptive-only',action='store_true',help='仅描述实测分布，不训练模型或总结预测关联')
     parser.add_argument('--check-deps',action='store_true',help='只检查本地依赖，不读取数据')
     return parser.parse_args()
 
 
 def main():
     args=parse_args()
-    versions=check_dependencies(args.enable_models)
+    include_models=not args.descriptive_only
+    versions=check_dependencies(include_models)
     if args.check_deps:
         print(json.dumps(versions,ensure_ascii=False,indent=2));return 0
     if not args.summary and not args.results_root:
@@ -85,11 +87,11 @@ def main():
               'python':sys.version,'software_versions':versions,'input_files':input_records,
               'results_roots':[str(Path(p).expanduser().resolve()) for p in args.results_root],
               'rows':len(rows),'seed':config['seed'],'network_used':False,
-              'analysis_mode':'exploratory_models' if args.enable_models else 'descriptive_only',
+              'analysis_mode':'exploratory_models' if include_models else 'descriptive_only',
               'interpretation':'Aggregate observational description; not a causal or final-state F2 measurement.'}
     write_json(out/'run_manifest.json',manifest)
     models=None
-    if args.enable_models:
+    if include_models:
         from offline_scan.models import analyze_models
         import joblib
         print(f'[2/5] 对 {len(rows)} 条实验记录执行分组留出验证...',flush=True)
@@ -110,13 +112,20 @@ def main():
     for key,value in diagnostics.items():
         if isinstance(value,list) and (not value or isinstance(value[0],dict)):
             write_csv(out/f'{key}.csv',value)
-    print('[4/5] 生成聚合文字简述和内嵌图表的离线 HTML 报告...',flush=True)
+    print('[4/5] 生成简短中文摘要和内嵌图表的离线 HTML 报告...',flush=True)
     description=describe_data(rows,audit,config)
     (out/'data_description.txt').write_text(description+'\n',encoding='utf-8')
+    summary=description
+    if include_models:
+        from offline_scan.summary import summarize_analysis
+        summary=summarize_analysis(rows,audit,config,models,diagnostics)
+        (out/'analysis_summary.txt').write_text(summary+'\n',encoding='utf-8')
     report=make_report(rows,audit,models or {},diagnostics,config,out,manifest,
-                       description=description,include_models=args.enable_models)
+                       description=summary,include_models=include_models)
     print(f'[5/5] 完成：{report}',flush=True)
     print(f'简短分布描述：{out / "data_description.txt"}')
+    if include_models:
+        print(f'完整分析文字摘要：{out / "analysis_summary.txt"}')
     print('所有数据和结果仅写入本地目录；文字简述不含逐组原始记录。')
     return 0
 

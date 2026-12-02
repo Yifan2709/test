@@ -76,11 +76,11 @@ class OfflineIntegrationTests(unittest.TestCase):
         cls.return_code = cls.invoke(cls.summary, cls.output)
 
     @classmethod
-    def invoke(cls, summary, output, enable_models=True):
+    def invoke(cls, summary, output, descriptive_only=False):
         argv = ["analyze_irregular_scan.py", "--summary", str(summary),
                 "--config", str(cls.config_path), "--output-dir", str(output)]
-        if enable_models:
-            argv.append("--enable-models")
+        if descriptive_only:
+            argv.append("--descriptive-only")
         # A network call must fail the test, including implicit requests from
         # dependencies. No subprocess is used, so the guard covers the CLI run.
         with patch("sys.argv", argv), contextlib.redirect_stdout(io.StringIO()), \
@@ -93,7 +93,7 @@ class OfflineIntegrationTests(unittest.TestCase):
 
     def test_cli_outputs_and_self_contained_report(self):
         self.assertEqual(self.return_code, 0)
-        expected = ("report.html", "data_description.txt", "config_used.json", "data_audit.json",
+        expected = ("report.html", "analysis_summary.txt", "data_description.txt", "config_used.json", "data_audit.json",
                     "analysis_rows.csv", "run_manifest.json", "model_results.json",
                     "validation.csv", "predictions.csv", "importance.csv",
                     "diagnostics.json", "fitted_models.joblib")
@@ -102,6 +102,11 @@ class OfflineIntegrationTests(unittest.TestCase):
         manifest = json.loads((self.output / "run_manifest.json").read_text())
         self.assertFalse(manifest["network_used"])
         self.assertEqual(manifest["analysis_mode"], "exploratory_models")
+        summary = (self.output / "analysis_summary.txt").read_text(encoding="utf-8")
+        self.assertIn("实验背景", summary)
+        self.assertIn("S_good=", summary)
+        self.assertIn("主要预测关联", summary)
+        self.assertNotIn("synthetic/run_", summary)
         content = (self.output / "report.html").read_text(encoding="utf-8")
         parser = ResourceParser()
         parser.feed(content)
@@ -140,12 +145,12 @@ class OfflineIntegrationTests(unittest.TestCase):
             self.invoke(self.summary, self.output)
         self.assertEqual(manifest.read_bytes(), previous)
 
-    def test_default_mode_is_descriptive_and_trains_no_models(self):
+    def test_descriptive_only_mode_trains_no_models(self):
         output = self.root / "descriptive_analysis"
         with patch("offline_scan.models.analyze_models", side_effect=AssertionError("model training forbidden")):
-            self.assertEqual(self.invoke(self.summary, output, enable_models=False), 0)
+            self.assertEqual(self.invoke(self.summary, output, descriptive_only=True), 0)
         self.assertTrue((output / "data_description.txt").is_file())
-        for name in ("model_results.json", "validation.csv", "predictions.csv", "importance.csv", "fitted_models.joblib"):
+        for name in ("analysis_summary.txt", "model_results.json", "validation.csv", "predictions.csv", "importance.csv", "fitted_models.joblib"):
             self.assertFalse((output / name).exists(), name)
         manifest = json.loads((output / "run_manifest.json").read_text())
         self.assertEqual(manifest["analysis_mode"], "descriptive_only")

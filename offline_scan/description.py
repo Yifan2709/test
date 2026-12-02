@@ -5,6 +5,14 @@ from itertools import combinations
 import numpy as np
 
 
+TARGET_DEFINITIONS = {
+    "S_total": "S_total=第三张仍留阱原子数/第一张初始筛选原子数，即1-loss_rate，表示最终占据比例。",
+    "S_good": "S_good=第二张判亮且第三张仍留阱原子数/第一张初始筛选原子数；不等于末态F=2幸存率。",
+    "S_purity": "S_purity=幸存者中第二张判亮的比例，即S_good/S_total（S_total>0）；不是独立的末态F=2测量。",
+    "S_fisher": "S_fisher=对留阱原子的第二张F=2计数拟合双高斯后，|mean_f2-mean_f1|/sqrt(sigma_f1²+sigma_f2²)；无量纲，越大表示拟合峰越分离，但不是分类保真度，且只有双峰确有物理意义时才适合解释。",
+}
+
+
 def _values(rows, name):
     values = []
     for row in rows:
@@ -63,6 +71,16 @@ def _strongest_parameter_correlation(rows, names):
         if np.isfinite(correlation) and (strongest is None or abs(correlation) > abs(strongest[2])):
             strongest = names[first], names[second], correlation
     return strongest
+
+
+def _parameter_descriptions(config):
+    descriptions = []
+    for parameter in config["parameters"]:
+        unit = str(parameter.get("unit") or "单位未明确")
+        if unit.startswith("请"):
+            unit = "单位未明确"
+        descriptions.append(f"{parameter['name']}={parameter.get('label', parameter['name'])}（{unit}）")
+    return "；".join(descriptions)
 
 
 def describe_data(rows, audit, config):

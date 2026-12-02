@@ -77,7 +77,8 @@ def make_report(rows, audit, models, diagnostics, config, output_dir, manifest,
     scope = '观测关联和可选模型预测' if include_models else '实测数据分布、重复性与采样结构'
     sections.append(f'<p>本报告描述{scope}，不自动认定因果关系。输入是每组实验的汇总结果，不是独立原子事件。参数单位未标定时保持原始控制量。</p>')
     if description:
-        sections.append('<h2>数据分布简述</h2><p>仅含聚合统计，不含数据路径、逐组参数组合或逐组评分，可用于与 Monte Carlo 的同类汇总进行比较。</p>')
+        heading = '完整分析文字摘要' if include_models else '数据分布简述'
+        sections.append(f'<h2>{heading}</h2><p>仅含聚合结果和指标定义，不含数据路径、逐组参数组合或逐组评分，可用于辅助与 Monte Carlo 比较。</p>')
         sections.extend(f'<p class="description">{html.escape(line)}</p>' for line in description.splitlines())
     sections.append('<h2>评分含义</h2>' + _table([
         {'变量': 'S_total', '含义': '第三张判断仍有原子的比例，等于 1 − loss_rate'},
