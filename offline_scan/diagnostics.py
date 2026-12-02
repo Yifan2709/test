@@ -376,11 +376,12 @@ def _suggestions(rows, config, model_results):
     return suggestions
 
 
-def analyze_diagnostics(rows, config, model_results):
+def analyze_diagnostics(rows, config, model_results=None):
     """Return JSON-safe diagnostics; inputs are never changed."""
     coverage, correlations, valid_rows = _coverage(rows, config)
-    warnings = ["Associations and model effects are exploratory, not causal mechanism identification.",
-                "Model-selected final-fit effects are conditional on model choice; held-out performance is reported separately."]
+    warnings = ["Observed associations are descriptive, not causal mechanism identification."]
+    if model_results is not None:
+        warnings.append("Model-selected final-fit effects are conditional on model choice; held-out performance is reported separately.")
     if not valid_rows:
         return {"coverage": coverage, "correlations": correlations, "repeats": [], "batches": [],
                 "matched_pairs": [], "matched_summary": [], "effects": [], "effect_status": [],
@@ -390,9 +391,14 @@ def analyze_diagnostics(rows, config, model_results):
         warnings.append("Some batch identifiers are missing; within-unknown-batch matches cannot control experimental drift.")
     repeats, batches = _replicates(valid_rows, config)
     matched_pairs, matched_summary = _matched_pairs(valid_rows, config)
-    effects, effect_status = _effects(config, model_results)
-    pair_slices, interaction_summary, pair_observed = _pair_slices(config, model_results)
-    suggestions = _suggestions(valid_rows, config, model_results)
+    if model_results is None:
+        effects, effect_status = [], []
+        pair_slices, interaction_summary, pair_observed = [], [], []
+        suggestions = []
+    else:
+        effects, effect_status = _effects(config, model_results)
+        pair_slices, interaction_summary, pair_observed = _pair_slices(config, model_results)
+        suggestions = _suggestions(valid_rows, config, model_results)
     return {"coverage": coverage, "correlations": correlations, "repeats": repeats, "batches": batches,
             "matched_pairs": matched_pairs, "matched_summary": matched_summary,
             "effects": effects, "effect_status": effect_status, "pair_slices": pair_slices,

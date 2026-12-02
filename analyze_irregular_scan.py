@@ -8,13 +8,15 @@ import json
 from pathlib import Path
 import sys
 
-VERSION = '1.0.0'
-DEPENDENCIES = {'numpy':'numpy', 'scipy':'scipy', 'matplotlib':'matplotlib', 'sklearn':'scikit-learn', 'joblib':'joblib'}
+VERSION = '1.1.0'
+DEPENDENCIES = {'numpy':'numpy', 'scipy':'scipy', 'matplotlib':'matplotlib'}
+MODEL_DEPENDENCIES = {'sklearn':'scikit-learn', 'joblib':'joblib'}
 
 
-def check_dependencies():
+def check_dependencies(include_models=False):
     versions, missing = {}, []
-    for module, distribution in DEPENDENCIES.items():
+    dependencies = dict(DEPENDENCIES, **MODEL_DEPENDENCIES) if include_models else DEPENDENCIES
+    for module, distribution in dependencies.items():
         try:
             value=importlib.import_module(module)
             versions[distribution]=getattr(value,'__version__','unknown')
@@ -26,28 +28,28 @@ def check_dependencies():
 
 
 def parse_args():
-    parser=argparse.ArgumentParser(description='离线分析约400组、8参数不等步长扫描，保留重复实验并验证预测能力。')
+    parser=argparse.ArgumentParser(description='离线描述实验扫描分布；默认不训练模型，仅输出聚合统计和简短文字。')
     parser.add_argument('--summary',nargs='+',default=[],help='一个或多个 scan_summary.csv')
     parser.add_argument('--results-root',nargs='+',default=[],help='递归读取 scores.json 的本地结果目录')
     parser.add_argument('--metadata',nargs='+',default=[],help='可选的本地实验批次/时序元数据 CSV')
     parser.add_argument('--config',default=str(Path(__file__).with_name('analysis_config.json')))
     parser.add_argument('--output-dir',help='全新结果目录；默认 offline_results/当前时间')
+    parser.add_argument('--enable-models',action='store_true',help='可选：启用旧版预测模型、参数重要性和模型响应分析')
     parser.add_argument('--check-deps',action='store_true',help='只检查本地依赖，不读取数据')
     return parser.parse_args()
 
 
 def main():
     args=parse_args()
-    versions=check_dependencies()
+    versions=check_dependencies(args.enable_models)
     if args.check_deps:
         print(json.dumps(versions,ensure_ascii=False,indent=2));return 0
     if not args.summary and not args.results_root:
         raise ValueError('至少提供 --summary 或 --results-root；不需要上传任何实验数据。')
     from offline_scan.io import load_config, load_data, write_csv, write_json
-    from offline_scan.models import analyze_models
+    from offline_scan.description import describe_data
     from offline_scan.diagnostics import analyze_diagnostics
     from offline_scan.report import make_report
-    import joblib
 
     config_path=Path(args.config).expanduser().resolve()
     config=load_config(config_path)
@@ -83,28 +85,39 @@ def main():
               'python':sys.version,'software_versions':versions,'input_files':input_records,
               'results_roots':[str(Path(p).expanduser().resolve()) for p in args.results_root],
               'rows':len(rows),'seed':config['seed'],'network_used':False,
-              'interpretation':'Exploratory observational analysis; not a causal or final-state F2 measurement.'}
+              'analysis_mode':'exploratory_models' if args.enable_models else 'descriptive_only',
+              'interpretation':'Aggregate observational description; not a causal or final-state F2 measurement.'}
     write_json(out/'run_manifest.json',manifest)
-    print(f'[2/5] 对 {len(rows)} 条实验记录执行分组留出验证...',flush=True)
-    models=analyze_models(rows,config)
-    write_json(out/'model_results.json',{k:v for k,v in models.items() if not k.startswith('_')})
-    for key in ('validation','predictions','importance'):
-        write_csv(out/f'{key}.csv',models.get(key,[]))
-    fits=models.get('_fits',{})
-    if fits:
-        joblib.dump({target:{'model':f['model'],'parameter_names':f['parameter_names'],
-                            'model_name':f['model_name'],'target_range':f.get('target_range'),
-                            'cv_skill':f['cv_skill']} for target,f in fits.items()},out/'fitted_models.joblib')
-    print('[3/5] 检查近邻对照、局部响应、数据支持与耦合候选...',flush=True)
+    models=None
+    if args.enable_models:
+        from offline_scan.models import analyze_models
+        import joblib
+        print(f'[2/5] 对 {len(rows)} 条实验记录执行分组留出验证...',flush=True)
+        models=analyze_models(rows,config)
+        write_json(out/'model_results.json',{k:v for k,v in models.items() if not k.startswith('_')})
+        for key in ('validation','predictions','importance'):
+            write_csv(out/f'{key}.csv',models.get(key,[]))
+        fits=models.get('_fits',{})
+        if fits:
+            joblib.dump({target:{'model':f['model'],'parameter_names':f['parameter_names'],
+                                'model_name':f['model_name'],'target_range':f.get('target_range'),
+                                'cv_skill':f['cv_skill']} for target,f in fits.items()},out/'fitted_models.joblib')
+    else:
+        print('[2/5] 仅汇总实测分布，不训练预测模型...',flush=True)
+    print('[3/5] 检查重复实验、局部对照和采样结构...',flush=True)
     diagnostics=analyze_diagnostics(rows,config,models)
     write_json(out/'diagnostics.json',diagnostics)
     for key,value in diagnostics.items():
         if isinstance(value,list) and (not value or isinstance(value[0],dict)):
             write_csv(out/f'{key}.csv',value)
-    print('[4/5] 生成内嵌图表的离线 HTML 报告...',flush=True)
-    report=make_report(rows,audit,models,diagnostics,config,out,manifest)
+    print('[4/5] 生成聚合文字简述和内嵌图表的离线 HTML 报告...',flush=True)
+    description=describe_data(rows,audit,config)
+    (out/'data_description.txt').write_text(description+'\n',encoding='utf-8')
+    report=make_report(rows,audit,models or {},diagnostics,config,out,manifest,
+                       description=description,include_models=args.enable_models)
     print(f'[5/5] 完成：{report}',flush=True)
-    print('所有数据、模型和结果仅写入本地目录。')
+    print(f'简短分布描述：{out / "data_description.txt"}')
+    print('所有数据和结果仅写入本地目录；文字简述不含逐组原始记录。')
     return 0
 
 

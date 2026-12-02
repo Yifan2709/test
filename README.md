@@ -1,6 +1,6 @@
 # 态分辨成像与不规则扫描离线分析
 
-本仓库保留原有三张图像的识别流程，并增加适用于约 400 组、8 个非等步长参数的离线规律检查工具。新的分析直接读取已有汇总，不需要重新处理 TIFF。
+本仓库保留原有三张图像的识别流程，并增加适用于约 400 组、8 个非等步长参数的离线描述工具。新的分析直接读取已有汇总，不需要重新处理 TIFF。默认只汇总实测分布、重复性和采样结构，不训练预测模型；自动生成简短、仅含聚合统计的文字，便于与 Monte Carlo 的同类统计比较。
 
 **数据、模型和报告全部留在运行机器上。没有上传、联网 API、遥测或自动安装依赖。** 从 GitHub 下载代码即可，服务器不需要向 GitHub 上传任何内容。
 
@@ -18,7 +18,9 @@ bash run_analysis.sh \
 
 第一次下载：`git clone https://github.com/Yifan2709/test.git`，然后进入 `test`。
 
-完成后本地打开 `new_analysis_result/report.html`。图已内嵌，可直接离线查看；详细数表与独立 PNG 在同一结果目录。输出目录必须为空，避免覆盖旧结果。不指定 `--output-dir` 时自动建立 `offline_results/时间戳`。
+完成后本地打开 `new_analysis_result/report.html`，或直接阅读 `new_analysis_result/data_description.txt`。文字简述只包含有效组数、评分分布、重复实验波动和采样相关等聚合统计，不含数据路径、逐组参数组合或逐组评分。图已内嵌，可直接离线查看；详细数表与独立 PNG 在同一结果目录。输出目录必须为空，避免覆盖旧结果。不指定 `--output-dir` 时自动建立 `offline_results/时间戳`。
+
+如确需旧版预测模型、参数重要性和模型响应，显式加入 `--enable-models`。默认模式不会调用模型训练，也不会生成预测、重要性和模型切片文件。
 
 小规模 TIFF 扫描验证：先在 `run.sh` 顶部填写真实数据根目录和 Python 路径，再运行 `bash run_small_scan.sh`。它只取发现的前 2 组数据，使用 2 个并行任务，结果写入独立的 `output_smoke_test`，不影响正式 `output`。可通过 `SMALL_SCAN_COUNT=3 bash run_small_scan.sh` 临时改为 3 组。首次处理后在每组结果目录保存 `analysis_data.npz`，相同配置的后续运行自动读取缓存；`bash run_small_scan.sh --analysis-only` 可强制只读缓存。完整扫描仍使用 `bash run.sh`，不带数量限制时行为不变。每组数据的参考图目录默认与数据目录相同。
 
@@ -91,26 +93,29 @@ dataset_dir,batch_id,timing_version,calibration_version
 
 ## 分析会做什么
 
-1. **检查采样设计**：参数分布、固定参数、共同变化、重复与批次覆盖。
-2. **寻找局部对照**：其他参数足够接近、且批次兼容时，比较某个参数变化与评分变化。没有可比记录就报告证据不足。
-3. **验证预测能力**：训练均值基准、带二次项的 Ridge、随机森林。优先按完整实验批次留出；无法按批次验证时，把相同设置放在同一折。Ridge 调参只用训练折内部数据。
-4. **解释可支持的趋势**：留出数据上的参数重要性、有覆盖的一维局部效应、固定其他参数的二维切片。强相关参数不解释成独立作用；稀疏位置留空；预测不优于基准时不生成优化结论。
-5. **建议复查对象**：已有设置中预测表现较好的复测候选，以及较大留出残差的记录。不从稀疏八维空间宣称找到全局最优，不自动调整实验。
+默认纯描述模式：
 
-这轮用途是缩小需要检查的参数组合，帮助设计后续对照。观测关联不能单独证明进动、加热或 depump 的因果机制。模型择优本身仍属探索性，需要未来独立批次验证。误差按实验记录等权计算；重复实验不是额外几何覆盖。匹配对的 bootstrap 区间仅表示重采样敏感性，不是排除混杂后的物理置信区间。
+1. **生成简短文字**：以均值、标准差、中位数、四分位区间和偏态描述各评分分布；这些统计量用于与 Monte Carlo 输出进行同类比较。
+2. **描述重复性**：汇总同参数设置的组内标准差，只报告中位数和最大值，不列出具体实验组。
+3. **检查采样设计**：参数分布、固定参数、共同变化、重复与批次覆盖。文字只写最强参数采样相关，详细覆盖表保留在本地报告中。
+4. **寻找局部实测对照**：其他参数足够接近、且批次兼容时，比较某个参数变化与评分变化。没有可比记录就报告证据不足。
+
+观测关联不能单独证明进动、加热或 depump 的因果机制。重复实验不是额外几何覆盖。匹配对的 bootstrap 区间仅表示重采样敏感性，不是排除混杂后的物理置信区间。
+
+使用 `--enable-models` 时才会额外训练均值基准、带二次项的 Ridge 和随机森林，执行分组留出验证，并生成参数重要性、一维模型响应、二维模型切片和复测候选。这些是可选探索功能，不是默认分析目的。
 
 ## 本地输出
 
 | 文件 | 用途 |
 | --- | --- |
-| `report.html`、`figures/` | 离线阅读与独立结果图 |
-| `data_audit.json`、`analysis_rows.csv` | 输入审计与保留记录 |
-| `validation.csv`、`predictions.csv` | 分组留出表现与逐记录预测 |
-| `importance.csv`、`matched_pairs.csv` | 预测重要性与实际局部对照 |
-| `effects.csv`、`pair_slices.csv` | 带支持状态的一维/二维响应 |
-| `repeats.csv`、`batches.csv`、`suggestions.csv` | 重复、批次与复测候选 |
-| `config_used.json`、`run_manifest.json` | 本次配置、软件版本、随机种子和输入指纹 |
-| `fitted_models.joblib` | 本机拟合模型；仅在存在有效模型时输出 |
+| `data_description.txt` | 简短、仅含聚合统计的实测分布文字，不含逐组原始记录 |
+| `report.html`、`figures/` | 离线阅读与独立结果图，开头包含同一份文字简述 |
+| `data_audit.json`、`analysis_rows.csv` | 输入审计与保留记录，含详细数据，仅供本地使用 |
+| `matched_pairs.csv`、`repeats.csv`、`batches.csv` | 实际局部对照、重复与批次统计 |
+| `config_used.json`、`run_manifest.json` | 本次配置、软件版本、分析模式和输入指纹 |
+| `validation.csv`、`predictions.csv`、`importance.csv` | 可选模型的验证、预测与重要性；仅 `--enable-models` 输出 |
+| `effects.csv`、`pair_slices.csv`、`suggestions.csv` | 可选模型响应、切片与复测候选；仅 `--enable-models` 输出 |
+| `fitted_models.joblib` | 可选的本机拟合模型；仅 `--enable-models` 且存在有效模型时输出 |
 
 报告为中文；图内使用英文列名，避免离线服务器缺少中文字体时丢字。
 
@@ -122,7 +127,7 @@ cp analysis_config.json analysis_config.local.json
 
 在本地副本里改验证折数、模型复杂度、距离限制、支持阈值和单位，运行时传 `--config`。本地配置已在 `.gitignore` 中。原始图像识别阈值沿用已有实现，新的统计配置不会改变它们。
 
-分析需要 Python 3.10+，以及 `requirements-offline.txt` 中的包。`--check-deps` 只检查本机环境；缺包时请使用实验室已有环境或准备离线安装包，程序不会运行 pip 或访问网络。
+分析需要 Python 3.10+。默认描述模式需要 `numpy`、`scipy` 和 `matplotlib`；`--enable-models` 另外需要 `scikit-learn` 和 `joblib`，完整列表见 `requirements-offline.txt`。`--check-deps` 只检查当前模式所需的本机环境；缺包时请使用实验室已有环境或准备离线安装包，程序不会运行 pip 或访问网络。
 
 以下仅生成**完全人工、无量纲的软件测试数据**，不代表实验或 Monte Carlo 物理仿真：
 
