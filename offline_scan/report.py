@@ -9,17 +9,41 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-def _table(records, columns=None, limit=None):
+def _heat_cell_style(value, minimum, maximum):
+    fraction = 0.5 if maximum == minimum else (value - minimum) / (maximum - minimum)
+    lightness = 96 - 58 * fraction
+    text_color = '#ffffff' if fraction > 0.55 else '#243247'
+    return (f'background-color:hsl(8,75%,{lightness:.1f}%);color:{text_color};'
+            'font-weight:600;font-variant-numeric:tabular-nums;')
+
+
+def _table(records, columns=None, limit=None, heat_columns=(), heat_group_columns=()):
     if not records:
         return '<p class="muted">没有满足条件的结果。</p>'
     columns = columns or list(records[0])
     selected = records if limit is None else records[:limit]
+    heat_values = {}
+    for record in records:
+        group = tuple(record.get(column) for column in heat_group_columns)
+        for column in heat_columns:
+            value = record.get(column)
+            if isinstance(value, (int, float)) and np.isfinite(value):
+                heat_values.setdefault((group, column), []).append(value)
+    heat_ranges = {key: (min(values), max(values)) for key, values in heat_values.items()}
     def fmt(value):
         if isinstance(value, float):
             return f'{value:.5g}' if np.isfinite(value) else '—'
         return str(value) if value is not None else '—'
+    def cell(record, column):
+        value = record.get(column)
+        style = ''
+        group = tuple(record.get(name) for name in heat_group_columns)
+        key = (group, column)
+        if key in heat_ranges and isinstance(value, (int, float)) and np.isfinite(value):
+            style = f' style="{_heat_cell_style(value, *heat_ranges[key])}"'
+        return f'<td{style}>{html.escape(fmt(value))}</td>'
     head = ''.join(f'<th>{html.escape(str(c))}</th>' for c in columns)
-    body = ''.join('<tr>' + ''.join(f'<td>{html.escape(fmt(r.get(c)))}</td>' for c in columns) + '</tr>' for r in selected)
+    body = ''.join('<tr>' + ''.join(cell(r, c) for c in columns) + '</tr>' for r in selected)
     note = f'<p>显示 {len(selected)} / {len(records)} 行；完整记录见 CSV。</p>' if len(selected) < len(records) else ''
     return f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>{note}'
 
@@ -108,7 +132,16 @@ def make_report(rows, audit, models, diagnostics, config, output_dir, manifest):
         sections.append(_figure(fig, figures/f'validation_{target}.png', dpi))
 
     sections.append('<h2>参数重要性：预测信息，不等于因果作用</h2><p>只在留出数据上打乱某一参数，观察误差增加量。高度相关的参数会相互替代，也可能生成不符合实际扫描设计的组合；应结合下方近邻对照和数据覆盖解读。permutation_sd 是打乱操作的波动，不是物理效应置信区间。</p>')
-    sections.append(_table(models.get('importance', []), ['target','model','parameter','delta_mse','permutation_sd'], limit=64))
+    sections.append('<p>每个 target 和 model 分组内按 delta_mse 从高到低排列。delta_mse 与 permutation_sd 也分别在各自 target 和 model 分组内由浅到深着色：delta_mse 越深表示模型预测越依赖该参数，permutation_sd 越深表示随机打乱结果越不稳定。颜色不表示统计显著性或物理效应大小，也不能跨评分直接比较颜色。</p>')
+    importance = list(models.get('importance', []))
+    target_order = {t['name']: i for i, t in enumerate(config['targets'])}
+    def importance_order(record):
+        value = record.get('delta_mse')
+        descending = -value if isinstance(value, (int, float)) and np.isfinite(value) else np.inf
+        return target_order.get(record.get('target'), len(target_order)), record.get('model', ''), descending
+    importance.sort(key=importance_order)
+    sections.append(_table(importance, ['target','model','parameter','delta_mse','permutation_sd'], limit=64,
+                           heat_columns=('delta_mse', 'permutation_sd'), heat_group_columns=('target', 'model')))
 
     sections.append('<h2>其他参数相近时的局部对照</h2><p>只有其他坐标均满足配置中的距离限制才建立比较；已知批次之间不混配。bootstrap_low/high 表示匹配对的重采样稳定范围，不排除残余混杂，也不是因果结论。</p>')
     sections.append(_table(diagnostics.get('matched_summary', []), limit=40))
