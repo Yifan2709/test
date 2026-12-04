@@ -80,6 +80,7 @@ def make_report(rows, audit, models, diagnostics, config, output_dir, manifest,
         heading = '完整分析文字摘要' if include_models else '数据分布简述'
         sections.append(f'<h2>{heading}</h2><p>仅含聚合结果和指标定义，不含数据路径、逐组参数组合或逐组评分，可用于辅助与 Monte Carlo 比较。</p>')
         sections.extend(f'<p class="description">{html.escape(line)}</p>' for line in description.splitlines())
+    sections.append('<h2>实验评分排序表</h2><p><a href="experiment_scores.html">打开可排序的存活率与 F=1/F=2 分离度表格</a>。完整参数组合默认按存活率降序；各列可切换升序和降序，另有单参数取值汇总。</p>')
     sections.append('<h2>评分含义</h2>' + _table([
         {'变量': 'S_total', '含义': '第三张判断仍有原子的比例，等于 1 − loss_rate'},
         {'变量': 'S_good', '含义': '第二张判亮且第三张留阱 / 初始筛选原子；不直接等于末态 F=2 幸存率'},

@@ -18,7 +18,7 @@ bash run_analysis.sh \
 
 第一次下载：`git clone https://github.com/Yifan2709/test.git`，然后进入 `test`。
 
-完成后优先阅读 `new_analysis_result/analysis_summary.txt`，或本地打开 `new_analysis_result/report.html`。摘要先解释三张图像和各评分，再概括验证表现、主要参数关系、响应幅度与耦合候选；不含数据路径、逐组参数组合或逐组评分。`data_description.txt` 另存仅含均值、标准差、中位数、四分位区间和重复波动的分布摘要。图已内嵌，可直接离线查看；详细数表与独立 PNG 在同一结果目录。输出目录必须为空，避免覆盖旧结果。不指定 `--output-dir` 时自动建立 `offline_results/时间戳`。
+完成后优先阅读 `new_analysis_result/analysis_summary.txt`，或本地打开 `new_analysis_result/report.html`。摘要先解释三张图像和各评分，再概括验证表现、主要参数关系、响应幅度与耦合候选；不含数据路径、逐组参数组合或逐组评分。`experiment_scores.html` 提供完整参数组合的存活率与 F=1/F=2 分离度排序表，点击任意列表头可切换升序和降序，并有单参数取值汇总。`data_description.txt` 另存仅含均值、标准差、中位数、四分位区间和重复波动的分布摘要。图已内嵌，可直接离线查看；详细数表与独立 PNG 在同一结果目录。输出目录必须为空，避免覆盖旧结果。不指定 `--output-dir` 时自动建立 `offline_results/时间戳`。
 
 如只需要实测分布、不需要模型分析，加入 `--descriptive-only`。该模式不会调用模型训练，也不会生成预测、重要性、模型切片或 `analysis_summary.txt`。
 
@@ -110,6 +110,8 @@ dataset_dir,batch_id,timing_version,calibration_version
 | 文件 | 用途 |
 | --- | --- |
 | `analysis_summary.txt` | 默认完整分析的自包含中文摘要：指标定义、验证、主要参数关系、响应幅度和耦合候选 |
+| `experiment_scores.html` | 完整实验组合和单参数汇总的可排序表格；默认按存活率降序，所有列支持升降序 |
+| `experiment_scores.csv`、`parameter_score_summary.csv` | 排序表和单参数汇总对应的本地数表，不含数据路径 |
 | `data_description.txt` | 简短、仅含聚合统计的实测分布文字，不含逐组原始记录 |
 | `report.html`、`figures/` | 离线阅读与独立结果图，开头包含完整分析摘要 |
 | `data_audit.json`、`analysis_rows.csv` | 输入审计与保留记录，含详细数据，仅供本地使用 |

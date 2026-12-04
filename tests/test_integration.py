@@ -93,7 +93,8 @@ class OfflineIntegrationTests(unittest.TestCase):
 
     def test_cli_outputs_and_self_contained_report(self):
         self.assertEqual(self.return_code, 0)
-        expected = ("report.html", "analysis_summary.txt", "data_description.txt", "config_used.json", "data_audit.json",
+        expected = ("report.html", "experiment_scores.html", "experiment_scores.csv", "parameter_score_summary.csv",
+                    "analysis_summary.txt", "data_description.txt", "config_used.json", "data_audit.json",
                     "analysis_rows.csv", "run_manifest.json", "model_results.json",
                     "validation.csv", "predictions.csv", "importance.csv",
                     "diagnostics.json", "fitted_models.joblib")
@@ -117,6 +118,10 @@ class OfflineIntegrationTests(unittest.TestCase):
             self.assertEqual(header, "data:image/png;base64")
             self.assertTrue(base64.b64decode(payload, validate=True).startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertFalse(re.search(r"@import|url\s*\(", content, flags=re.I))
+        self.assertIn('href="experiment_scores.html"', content)
+        score_html = (self.output / "experiment_scores.html").read_text(encoding="utf-8")
+        self.assertIn("function sortTable", score_html)
+        self.assertNotIn("synthetic/run_", score_html)
         with (self.output / "predictions.csv").open(newline="") as stream:
             predictions = list(csv.DictReader(stream))
         self.assertEqual(len(predictions), len(self.X) * 3)
@@ -150,6 +155,7 @@ class OfflineIntegrationTests(unittest.TestCase):
         with patch("offline_scan.models.analyze_models", side_effect=AssertionError("model training forbidden")):
             self.assertEqual(self.invoke(self.summary, output, descriptive_only=True), 0)
         self.assertTrue((output / "data_description.txt").is_file())
+        self.assertTrue((output / "experiment_scores.html").is_file())
         for name in ("analysis_summary.txt", "model_results.json", "validation.csv", "predictions.csv", "importance.csv", "fitted_models.joblib"):
             self.assertFalse((output / name).exists(), name)
         manifest = json.loads((output / "run_manifest.json").read_text())

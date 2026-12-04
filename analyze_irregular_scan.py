@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sys
 
-VERSION = '1.2.0'
+VERSION = '1.3.0'
 DEPENDENCIES = {'numpy':'numpy', 'scipy':'scipy', 'matplotlib':'matplotlib'}
 MODEL_DEPENDENCIES = {'sklearn':'scikit-learn', 'joblib':'joblib'}
 
@@ -52,6 +52,7 @@ def main():
     from offline_scan.description import describe_data
     from offline_scan.diagnostics import analyze_diagnostics
     from offline_scan.report import make_report
+    from offline_scan.score_table import write_score_tables
 
     config_path=Path(args.config).expanduser().resolve()
     config=load_config(config_path)
@@ -67,6 +68,7 @@ def main():
     if not rows:
         raise ValueError(f'没有可分析的有效记录，详细原因见 {out / "data_audit.json"}')
     write_csv(out/'analysis_rows.csv',rows)
+    score_table=write_score_tables(rows,config,out)
     input_paths={Path(p).expanduser().resolve() for p in args.summary+args.metadata+[str(config_path)]}
     for row in rows:
         if row.get('scores_path'):
@@ -123,6 +125,7 @@ def main():
     report=make_report(rows,audit,models or {},diagnostics,config,out,manifest,
                        description=summary,include_models=include_models)
     print(f'[5/5] 完成：{report}',flush=True)
+    print(f'可排序实验评分表：{score_table}')
     print(f'简短分布描述：{out / "data_description.txt"}')
     if include_models:
         print(f'完整分析文字摘要：{out / "analysis_summary.txt"}')
