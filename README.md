@@ -22,6 +22,24 @@ bash run_analysis.sh \
 
 如只需要实测分布、不需要模型分析，加入 `--descriptive-only`。该模式不会调用模型训练，也不会生成预测、重要性、模型切片或 `analysis_summary.txt`。
 
+## Filelist 多目录、多参数扫描与纯表格报告
+
+复制 `Filelist.example.list` 为 `Filelist.list`，每行填写一个扫描根目录、目录名中的参数数量及顺序：
+
+```text
+/path/to/scan -param=5 -params='frequency,power,strobe_frequency,probe_duty_cycle,pulse_count'
+```
+
+支持不同行分别使用 5、6、8 或其他数量的参数，路径含空格时给路径加引号。存在 `Filelist.list` 时，`bash run.sh` 自动使用清单；每条记录的结果写入 `output/entry_001`、`entry_002` 等独立目录，最后只生成动态参数的可排序表格 `output/experiment_scores.html`，不运行机器学习。报告中的参数显示名以空格替代下划线。
+
+在 `run.sh` 顶部的 `FIXED_PARAMS` 中设置全局固定条件，例如：
+
+```bash
+FIXED_PARAMS=("frequency=8.1")
+```
+
+若固定参数已列在该行的 `params` 中，只处理目录值相等的实验；若未列出，则作为固定元数据加入结果和表格。也可命令行重复传入 `--fixed-param frequency=8.1`。网页可输入存活率阈值，折叠低于阈值的记录并随时展开；CSV 不删除这些记录。已有清单输出可用 `python scan_filelist.py --output-dir output --report-only` 只重建表格。
+
 小规模 TIFF 扫描验证：先在 `run.sh` 顶部填写真实数据根目录和 Python 路径，再运行 `bash run_small_scan.sh`。它只取发现的前 2 组数据，使用 2 个并行任务，结果写入独立的 `output_smoke_test`，不影响正式 `output`。可通过 `SMALL_SCAN_COUNT=3 bash run_small_scan.sh` 临时改为 3 组。首次处理后在每组结果目录保存 `analysis_data.npz`，相同配置的后续运行自动读取缓存；`bash run_small_scan.sh --analysis-only` 可强制只读缓存。完整扫描仍使用 `bash run.sh`，不带数量限制时行为不变。每组数据的参考图目录默认与数据目录相同。
 
 独立六参数扫描：`analysis_config_6.json` 默认保留原配置的前六个参数，即不包含两个补偿场。若实际省略的是其他参数，按目录数值顺序修改该文件的 `parameters`。在新克隆目录中配置 `run.sh` 的数据根目录后，运行 `bash run_6param.sh`，结果写入 `output_6param`；先验证两组可运行 `bash run_6param.sh --max-datasets 2 --workers 2 --output-dir output_6param_smoke`。默认 `analysis_config.json` 和 `bash run.sh` 的八参数流程不变。六参数结果的离线分析需同时传入 `--config analysis_config_6.json`。
@@ -110,7 +128,7 @@ dataset_dir,batch_id,timing_version,calibration_version
 | 文件 | 用途 |
 | --- | --- |
 | `analysis_summary.txt` | 默认完整分析的自包含中文摘要：指标定义、验证、主要参数关系、响应幅度和耦合候选 |
-| `experiment_scores.html` | 完整实验组合和单参数汇总的可排序表格；默认按存活率降序，所有列支持升降序 |
+| `experiment_scores.html` | 动态参数数量的可排序表格；默认按存活率降序，所有列支持升降序，支持按存活率折叠记录 |
 | `experiment_scores.csv`、`parameter_score_summary.csv` | 排序表和单参数汇总对应的本地数表，不含数据路径 |
 | `data_description.txt` | 简短、仅含聚合统计的实测分布文字，不含逐组原始记录 |
 | `report.html`、`figures/` | 离线阅读与独立结果图，开头包含完整分析摘要 |

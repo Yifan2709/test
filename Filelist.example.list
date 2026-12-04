@@ -1,0 +1,3 @@
+# 每行：扫描根目录 -param=目录中的参数数量 -params='按目录顺序排列的参数名'
+/path/to/five_parameter_scan -param=5 -params='frequency,power,strobe_frequency,probe_duty_cycle,pulse_count'
+/path/to/six_parameter_scan -param=6 -params='frequency,power,strobe_frequency,probe_duty_cycle,pulse_count,trap_strength'

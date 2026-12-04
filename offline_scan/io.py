@@ -43,6 +43,20 @@ def load_config(path):
             names.append(entry["name"])
         if len(set(names)) != len(names):
             raise ValueError(f"配置 {section} 的 name 不得重复。")
+    parameter_names = {entry["name"] for entry in config["parameters"]}
+    directory_parameters = config.get("directory_parameters")
+    if directory_parameters is not None:
+        if (not isinstance(directory_parameters, list) or not directory_parameters
+                or any(not isinstance(name, str) or not name.strip() for name in directory_parameters)
+                or len(set(directory_parameters)) != len(directory_parameters)
+                or not set(directory_parameters).issubset(parameter_names)):
+            raise ValueError("配置 directory_parameters 必须是 parameters 中非空、不重复的名称子集。")
+    fixed_parameters = config.get("fixed_parameters", {})
+    if not isinstance(fixed_parameters, dict) or not set(fixed_parameters).issubset(parameter_names):
+        raise ValueError("配置 fixed_parameters 必须是由 parameters 中名称组成的数值字典。")
+    for name, value in fixed_parameters.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError(f"固定参数 {name} 必须是有限数值。")
     for target in config["targets"]:
         bounds = target.get("range")
         if not isinstance(bounds, list) or len(bounds) != 2 or any(
@@ -102,13 +116,18 @@ def _canonical(path, relative_to=None):
 def parameter_values_from_directory(name, config):
     """Only parse the original complete numeric directory convention, no guesses."""
     number = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
-    names = [p["name"] for p in config["parameters"]]
+    names = config.get("directory_parameters") or [p["name"] for p in config["parameters"]]
     pattern = r"^(?P<parameters>" + "_".join([number] * len(names)) + r")__(?:\d+)?$"
     match = re.fullmatch(pattern, name)
     if not match:
         return None
     values = [float(value) for value in match.group("parameters").split("_")]
-    return dict(zip(names, values))
+    result = dict(zip(names, values))
+    for name, value in config.get("fixed_parameters", {}).items():
+        if name in result and result[name] != value:
+            return None
+        result[name] = value
+    return result
 
 
 def _json_clean(value):

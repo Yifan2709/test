@@ -223,8 +223,11 @@ def run():
         config=scan_config,
     )
     if not datasets:
+        directory_count = len(scan_config.get("directory_parameters") or parameter_names)
+        fixed = scan_config.get("fixed_parameters", {})
+        fixed_text = f"，并满足固定参数 {fixed}" if fixed else ""
         raise SystemExit(
-            f"扫描根目录下没有符合“{len(parameter_names)} 个数值参数以下划线连接，并以 __ 或 __n（n 为整数）结尾”格式的子目录。"
+            f"扫描根目录下没有符合“{directory_count} 个数值参数以下划线连接，并以 __ 或 __n（n 为整数）结尾”格式的子目录{fixed_text}。"
         )
 
     output_dir.mkdir(parents=True, exist_ok=True)
